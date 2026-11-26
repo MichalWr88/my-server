@@ -334,3 +334,9 @@ export const JiraEditIssueSchemaRequest = z.object({
   fields: z.record(z.string(), z.any()),
 });
 export type JiraEditIssueRequest = z.infer<typeof JiraEditIssueSchemaRequest>;
+
+export const JiraDeployCalendarQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(31).default(7),
+  format: z.enum(["html", "json"]).optional(),
+});
+export type JiraDeployCalendarQuery = z.infer<typeof JiraDeployCalendarQuerySchema>;

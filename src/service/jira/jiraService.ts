@@ -23,6 +23,8 @@ import {
 } from "./models/jiraSchemaQueryWorklog";
 type fnJiraDates = "OfMonth" | "OfWeek" | "OfDay";
 
+export const FEATURE_TEAM_FIELD = "customfield_11410";
+
 if (
   !process.env.JIRA_HOST ||
   !process.env.JIRA_EMAIL ||

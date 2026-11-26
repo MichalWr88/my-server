@@ -10,6 +10,7 @@ const TEMPLATE_FILES = {
   tntEpics: "tntEpics.hbs",
   groupedIssues: "groupedIssues.hbs",
   groupedIssuesByEpic: "groupedIssuesByEpic.hbs",
+  deployCalendar: "deployCalendar.hbs",
 } as const;
 
 export type TemplateName = keyof typeof TEMPLATE_FILES;

@@ -13,6 +13,7 @@ import {
   JiraSprintRequestSchema,
   JiraSprintIssuesRequestSchema,
   JiraEditIssueSchemaRequest,
+  JiraDeployCalendarQuerySchema,
 } from "../../service/jira/jiraSchema";
 import {
   getCurrentJiraUser,
@@ -37,6 +38,7 @@ import {
   getGroupedSprintIssues,
   getGroupedSprintIssuesHTML,
   getTntEpics,
+  getDeployCalendar,
 } from "../../service/jira/jiraController";
 export const jiraRoutes = async (server: FastifyInstance) => {
   server.get(
@@ -286,6 +288,17 @@ export const jiraRoutes = async (server: FastifyInstance) => {
       preHandler: [server.authenticate],
     },
     getTntEpics
+  );
+
+  server.get(
+    "/deploys/calendar",
+    {
+      preHandler: [server.authenticate],
+      schema: {
+        querystring: JiraDeployCalendarQuerySchema,
+      },
+    },
+    getDeployCalendar
   );
 
   server.log.info("jira routes registered");

@@ -12,6 +12,7 @@ import {
   JiraTaskRequest,
   JiraWorklogByTimeRequest,
   JiraWorklogPreConfiguredRequest,
+  JiraDeployCalendarQuery,
 } from "./jiraSchema";
 import {
   addJiraWorklog,
@@ -29,8 +30,14 @@ import {
   formatItemsForGoogleSlides,
   getJiraIssue,
   editIssue,
+  FEATURE_TEAM_FIELD,
 } from "./jiraService";
 import { renderTemplate } from "./jiraTemplates";
+import {
+  buildDeployCalendar,
+  DEPLOY_CALENDAR_FIELDS,
+  deployCalendarJql,
+} from "./deployCalendar";
 import {
   Fields,
   Issue,
@@ -765,7 +772,6 @@ export const getGroupedSprintIssuesHTML = async (
   }
 };
 
-const FEATURE_TEAM_FIELD = "customfield_11410";
 const TNT_TEAM = "TNT";
 const JQL_CHUNK_SIZE = 50;
 const EXCLUDED_STATUSES = ["Closed", "Rejected", "Freezed"];
@@ -846,6 +852,34 @@ export const getTntEpics = async (
         );
     }
     return reply.code(200).send({ total: result.length, epics: result });
+  } catch (e) {
+    return reply.code(500).send(e instanceof Error ? { message: e.message } : e);
+  }
+};
+
+export const getDeployCalendar = async (
+  req: FastifyRequest<{ Querystring: JiraDeployCalendarQuery }>,
+  reply: FastifyReply,
+): Promise<any> => {
+  try {
+    const { days, format } = req.query;
+    const issues = await searchJiraAll(deployCalendarJql(days), DEPLOY_CALENDAR_FIELDS);
+    const calendar = buildDeployCalendar(issues, days);
+    if (format === "html") {
+      return reply
+        .code(200)
+        .header("Content-Type", "text/html; charset=utf-8")
+        .send(
+          renderTemplate("deployCalendar", {
+            ...calendar,
+            daysRequested: days,
+            jiraHost: process.env.JIRA_HOST,
+            generatedAt: new Date().toLocaleString("pl-PL", { timeZone: calendar.timezone }),
+          }),
+        );
+    }
+    const { rows, ...json } = calendar;
+    return reply.code(200).send(json);
   } catch (e) {
     return reply.code(500).send(e instanceof Error ? { message: e.message } : e);
   }
