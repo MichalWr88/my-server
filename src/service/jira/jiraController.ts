@@ -33,9 +33,11 @@ import {
   FEATURE_TEAM_FIELD,
 } from "./jiraService";
 import { renderTemplate } from "./jiraTemplates";
+import { detectTntProject, TNT_PROJECTS } from "./tntProjects";
 import {
   buildDeployCalendar,
   DEPLOY_CALENDAR_FIELDS,
+  DEPLOY_DATE_FIELD,
   deployCalendarJql,
 } from "./deployCalendar";
 import {
@@ -54,8 +56,17 @@ interface EnhancedIssue {
   extra: boolean;
   components: string[];
   labels: string[];
-  description?: string;
+  description?: unknown; // ADF document (Jira REST v3)
   assigneeName?: string;
+  deployDate?: string; // TR Deploy issues: planned / actual deploy time (ISO)
+}
+
+interface PresentationDeploy {
+  key: string;
+  summary: string;
+  status: string;
+  deployDate: string | null;
+  assigneeName: string | null;
 }
 
 interface GroupedByEpic {
@@ -480,94 +491,25 @@ export const getGroupedSprintIssues = async (
     const response = await searchJira(query, params);
     const issues = response.issues;
 
-    const projects = [
-      {
-        name: "GFFP",
-        keys: ["[GFFP]", "Company Monitor", "company-monitor",'gffp'],
-      },
-      {
-        name: "Payments Module",
-        keys: ["[PM]", "Payments Module", "payments-module"],
-      },
-      {
-        name: "Company Verifications",
-        keys: ["[CV]", "Company Verifications", "company-verifications"],
-      },
-      {
-        name: "Company Statuses",
-        keys: ["[CS]", "Company Statuses", "company-statuses"],
-      },
-      {
-        name: "Formularz Rejestracji ",
-        keys: ["[FE]", "Formularz Rejestracji", "formularz-rejestracji",'Registration'],
-      },
-      {
-        name: "Customer Extended Data Center",
-        keys: [
-          "[CEDC]",
-          "Customer Extended Data Center",
-          "customer-extended-data-center",
-        ],
-      },
-    ];
-    // Helper to check if any project key is present in a string (case-insensitive)
-    function hasProjectKey(str: string, keys: string[]): boolean {
-      if (!str) return false;
-      const lower = str.toLowerCase();
-      return keys.some((key) => lower.includes(key.toLowerCase()));
-    }
-
     // Group issues by project and then by issue type
     const grouped: Record<string, Record<string, string[]>> = {};
-    for (const project of projects) {
-      grouped[project.name] = {};
+    for (const project of TNT_PROJECTS) {
+      grouped[project.label] = {};
     }
     grouped["Other"] = {};
 
     for (const issue of issues) {
       const summary = issue.fields.summary || "";
-      const description = issue.fields.description || "";
-      const components = (issue.fields.components || [])
-        .map((c: any) => c.name)
-        .join(" ");
-      const labels = (issue.fields.labels || []).join(" ");
       const issueType = issue.fields.issuetype?.name || "Unknown";
       const issueStatus = issue.fields.status?.name || "Unknown";
       const line = `[${issue.key}| https://${process.env.JIRA_HOST}/browse/${issue.key}][${issueStatus}] - ${summary}`;
 
-      let projectName = "Other";
-      for (const project of projects) {
-        if (
-          hasProjectKey(summary, project.keys) ||
-          hasProjectKey(components, project.keys) ||
-          // hasProjectKey(description, project.keys) ||
-          hasProjectKey(labels, project.keys)
-        ) {
-          console.log(
-            "Matched project key in summary:",
-            hasProjectKey(summary, project.keys),
-            summary,
-          );
-          console.log(
-            "Matched project key in components:",
-            hasProjectKey(components, project.keys),
-            components,
-          );
-          // console.log(
-          //   "Matched project key in description:",
-          //   hasProjectKey(description, project.keys),
-          //   description
-          // );
-          console.log(
-            "Matched project key in labels:",
-            hasProjectKey(labels, project.keys),
-            labels,
-          );
-          console.log("Matched project:", project.name);
-          projectName = project.name;
-          break;
-        }
-      }
+      const projectName =
+        detectTntProject({
+          summary,
+          components: (issue.fields.components || []).map((c: any) => c.name),
+          labels: issue.fields.labels || [],
+        })?.label ?? "Other";
 
       if (!grouped[projectName][issueType]) {
         grouped[projectName][issueType] = [];
@@ -577,11 +519,11 @@ export const getGroupedSprintIssues = async (
 
     // Format output
     const output: string[] = [];
-    for (const project of projects) {
-      if (Object.keys(grouped[project.name]).length) {
-        output.push(`# ${project.name}`);
+    for (const project of TNT_PROJECTS) {
+      if (Object.keys(grouped[project.label]).length) {
+        output.push(`# ${project.label}`);
         for (const [issueType, lines] of Object.entries(
-          grouped[project.name],
+          grouped[project.label],
         )) {
           output.push(`## ${issueType}`);
           output.push(...lines);
@@ -604,144 +546,164 @@ export const getGroupedSprintIssues = async (
   }
 };
 
+const DEFAULT_BOARD_ID = "2493";
+const ENHANCED_ISSUE_FIELDS = [
+  "summary",
+  "description",
+  "status",
+  "issuetype",
+  "components",
+  "labels",
+  "parent",
+  "customfield_10018", // Epic link field
+  "assignee",
+  DEPLOY_DATE_FIELD,
+];
+
+// Current sprint of a board: sprint report (type/status/epic/extra) merged with
+// search fields (description, assignee, components, labels).
+export const buildEnhancedSprintIssues = async (boardId = DEFAULT_BOARD_ID) => {
+  const lastSprint = await getLastSprintForRapidView(boardId);
+  const sprintId = lastSprint.id;
+
+  const sprintReport = await getSprintIssues(boardId, sprintId.toString());
+  const formattedData = parseJiraSprintData(sprintReport);
+
+  const searchIssues = await searchJiraAll(
+    `Sprint = ${sprintId} and issuetype != Sub-task`,
+    ENHANCED_ISSUE_FIELDS,
+  );
+  const issuesMap = new Map<string, JiraApi.IssueObject>(
+    searchIssues.map((issue) => [issue.key, issue]),
+  );
+
+  const issues: EnhancedIssue[] = [];
+  formattedData.issuesByType.forEach((typeGroup) => {
+    typeGroup.issues.forEach((issue) => {
+      const searchFields = issuesMap.get(issue.key)?.fields;
+      if (searchFields) {
+        const assignee = searchFields.assignee;
+        issues.push({
+          key: issue.key,
+          summary: issue.summary || searchFields.summary || "",
+          status: searchFields.status?.name || issue.status,
+          type: searchFields.issuetype?.name || issue.type,
+          epic: issue.epic || searchFields.parent?.fields?.summary,
+          extra: issue.extra,
+          components: (searchFields.components || []).map((c: any) => c.name),
+          labels: searchFields.labels || [],
+          description: searchFields.description || undefined,
+          assigneeName: assignee?.displayName || assignee?.name || undefined,
+          deployDate: searchFields[DEPLOY_DATE_FIELD] || undefined,
+        });
+      } else {
+        // issue not returned by search (e.g. no permission) - sprint report data only
+        issues.push({
+          key: issue.key,
+          summary: issue.summary,
+          status: issue.status,
+          type: issue.type,
+          epic: issue.epic,
+          extra: issue.extra,
+          components: [],
+          labels: [],
+          description: undefined,
+          assigneeName: undefined,
+        });
+      }
+    });
+  });
+
+  return { lastSprint, sprint: sprintReport.sprint, issues };
+};
+
+// TNT deploys (TR project) with a deploy date in the last `days` days or later; the generator keeps the
+// ones within the sprint. Deploy issues added to the sprint are merged in even without the TNT feature team.
+const PRESENTATION_DEPLOYS_DAYS = 31;
+const searchTntDeploys = () =>
+  searchJiraAll(
+    `project = "TR" AND issuetype = "Deploy" AND "Feature Team" = ${TNT_TEAM} AND cf[11590] >= startOfDay("-${PRESENTATION_DEPLOYS_DAYS}d") ORDER BY cf[11590] ASC`,
+    ["summary", "status", "assignee", DEPLOY_DATE_FIELD],
+  );
+
+const mergeDeploys = (
+  searched: JiraApi.IssueObject[],
+  sprintIssues: EnhancedIssue[],
+): PresentationDeploy[] => {
+  const deploys = new Map<string, PresentationDeploy>();
+  for (const issue of searched) {
+    deploys.set(issue.key, {
+      key: issue.key,
+      summary: issue.fields.summary,
+      status: issue.fields.status?.name ?? "",
+      deployDate: issue.fields[DEPLOY_DATE_FIELD] ?? null,
+      assigneeName: issue.fields.assignee?.displayName ?? null,
+    });
+  }
+  for (const issue of sprintIssues) {
+    if (issue.type !== "Deploy" || deploys.has(issue.key)) continue;
+    deploys.set(issue.key, {
+      key: issue.key,
+      summary: issue.summary,
+      status: issue.status,
+      deployDate: issue.deployDate ?? null,
+      assigneeName: issue.assigneeName ?? null,
+    });
+  }
+  return [...deploys.values()];
+};
+
+export const getSprintPresentationData = async (
+  req: FastifyRequest<{ Querystring: { boardId?: string } }>,
+  reply: FastifyReply,
+): Promise<any> => {
+  try {
+    const [{ sprint, issues }, epics, deploys] = await Promise.all([
+      buildEnhancedSprintIssues(req.query?.boardId || DEFAULT_BOARD_ID),
+      searchTntEpics(),
+      searchTntDeploys(),
+    ]);
+    return reply.code(200).send({
+      sprint: {
+        id: sprint.id,
+        name: sprint.name,
+        goal: sprint.goal,
+        startDate: sprint.startDate,
+        endDate: sprint.endDate,
+      },
+      // projects of the "Realizowane projekty" slide, in priority order; issue.project = matched label
+      projects: TNT_PROJECTS.map(({ label, short }) => ({ label, short })),
+      issues: issues.map((issue) => ({ ...issue, project: detectTntProject(issue)?.label ?? null })),
+      epics: epics.map((epic) => ({
+        key: epic.key,
+        name: epic.fields.summary,
+        status: epic.fields.status?.name,
+        lead: epic.fields.assignee?.displayName ?? null,
+      })),
+      deploys: mergeDeploys(deploys, issues),
+    });
+  } catch (e) {
+    console.error("getSprintPresentationData failed:", e);
+    return reply.code(500).send(e);
+  }
+};
+
 export const getGroupedSprintIssuesHTML = async (
   req: FastifyRequest,
   reply: FastifyReply,
 ): Promise<any> => {
   try {
-    const jiraResp = await getLastSprintForRapidView("2493");
+    const { lastSprint: jiraResp, issues: enhancedIssues } =
+      await buildEnhancedSprintIssues();
     const sprintId = jiraResp.id;
-
-    // Get sprint data with parsed issues
-    const jiraRespSprint = await getSprintIssues("2493", sprintId.toString());
-    const formattedData = parseJiraSprintData(jiraRespSprint);
-
-    // Get additional fields from searchJira (epic field)
-    const query = `Sprint = ${sprintId} and issuetype != Sub-task`;
-    const params = {
-      fields: [
-        "summary",
-        "description",
-        "worklog",
-        "status",
-        "customfield_11902",
-        "issuetype",
-        "customfield_13200",
-        "components",
-        "labels",
-        "parent",
-        "customfield_10018", // Epic link field
-        "assignee",
-      ],
-    };
-
-    const response = await searchJira(query, params);
-    const searchIssues = response.issues;
-
-    // Create a map of issues from searchJira for quick lookup
-    const issuesMap = new Map<string, Issue>(
-      searchIssues.map((issue: Issue) => [issue.key, issue]),
-    );
-
-    // Merge data from formattedData with searchJira results
-    const enhancedIssues: EnhancedIssue[] = [];
-
-    formattedData.issuesByType.forEach((typeGroup) => {
-      typeGroup.issues.forEach((issue) => {
-        const searchIssue = issuesMap.get(issue.key);
-        if (searchIssue && searchIssue.fields) {
-          const assignee = (searchIssue.fields as any).assignee;
-          const searchFields = searchIssue.fields as any;
-          enhancedIssues.push({
-            key: issue.key,
-            summary: issue.summary || searchIssue.fields.summary || "",
-            status: searchFields.status?.name || issue.status,
-            type: searchFields.issuetype?.name || issue.type,
-            epic: issue.epic || searchFields.parent?.fields?.summary,
-            extra: issue.extra,
-            components: (searchIssue.fields.components || []).map(
-              (c: any) => c.name,
-            ),
-            labels: searchIssue.fields.labels || [],
-            description: searchIssue.fields.description || undefined,
-            assigneeName: assignee?.displayName || assignee?.name || undefined,
-          });
-        } else {
-          // If searchIssue not found or fields is null, use data from formattedData only
-          enhancedIssues.push({
-            key: issue.key,
-            summary: issue.summary,
-            status: issue.status,
-            type: issue.type,
-            epic: issue.epic,
-            extra: issue.extra,
-            components: [],
-            labels: [],
-            description: undefined,
-            assigneeName: undefined,
-          });
-        }
-      });
-    });
-
-    const projects = [
-      {
-        name: "Company Monitor",
-        keys: ["[CM]", "Company Monitor", "company-monitor"],
-      },
-      {
-        name: "Company Data Provider",
-        keys: ["[CDP]", "Company Data Provider", "company-data-provider"],
-      },
-      {
-        name: "Company Verifications",
-        keys: ["[CV]", "Company Verifications", "company-verifications"],
-      },
-      {
-        name: "Company Statuses",
-        keys: ["[CS]", "Company Statuses", "company-statuses"],
-      },
-      {
-        name: "Payments Gateway",
-        keys: ["[PG]", "Payments Gateway", "payments-gateway"],
-      },
-      {
-        name: "Customer Extended Data Center",
-        keys: [
-          "[CEDC]",
-          "Customer Extended Data Center",
-          "customer-extended-data-center",
-        ],
-      },
-    ];
-
-    // Helper to check if any project key is present in a string (case-insensitive)
-    function hasProjectKey(str: string, keys: string[]): boolean {
-      if (!str) return false;
-      const lower = str.toLowerCase();
-      return keys.some((key) => lower.includes(key.toLowerCase()));
-    }
 
     // Group by Epic -> Project -> Issue Type
     const groupedByEpic: GroupedByEpic = {};
 
     for (const issue of enhancedIssues) {
       const epicName = issue.epic || "No Epic";
-      const componentsStr = issue.components.join(" ");
-      const labelsStr = issue.labels.join(" ");
 
-      // Determine project
-      let projectName = "Other";
-      for (const project of projects) {
-        if (
-          hasProjectKey(issue.summary, project.keys) ||
-          hasProjectKey(componentsStr, project.keys) ||
-          hasProjectKey(labelsStr, project.keys)
-        ) {
-          projectName = project.name;
-          break;
-        }
-      }
+      const projectName = detectTntProject(issue)?.label ?? "Other";
 
       // Initialize nested structure
       if (!groupedByEpic[epicName]) {
@@ -801,15 +763,19 @@ const toTntIssue = (issue: JiraApi.IssueObject) => ({
     })),
 });
 
+// Open TNT epics (owned or participating), in Jira status order.
+const searchTntEpics = () =>
+  searchJiraAll(
+    `issuetype = Epic AND ("Feature Team" = ${TNT_TEAM} OR "Participating Teams" = ${TNT_TEAM}) AND ${STATUS_FILTER_JQL} ORDER BY status ASC, created DESC`,
+    ["summary", "status", "assignee", FEATURE_TEAM_FIELD],
+  );
+
 export const getTntEpics = async (
   req: FastifyRequest<{ Querystring: { format?: string } }>,
   reply: FastifyReply,
 ): Promise<any> => {
   try {
-    const epics = await searchJiraAll(
-      `issuetype = Epic AND ("Feature Team" = ${TNT_TEAM} OR "Participating Teams" = ${TNT_TEAM}) AND ${STATUS_FILTER_JQL} ORDER BY status ASC, created DESC`,
-      ["summary", "status", "assignee", FEATURE_TEAM_FIELD],
-    );
+    const epics = await searchTntEpics();
 
     const tasksByEpic: Record<string, ReturnType<typeof toTntIssue>[]> = {};
     const closedCountByEpic: Record<string, number> = {};
@@ -857,13 +823,29 @@ export const getTntEpics = async (
   }
 };
 
+const DEPLOY_CACHE_TTL_MS = 20_000;
+const deployIssuesCache = new Map<
+  number,
+  { expiresAt: number; issues: Promise<JiraApi.IssueObject[]> }
+>();
+
+// Concurrent requests share one in-flight Jira call; failures are not cached.
+const getDeployIssuesCached = (days: number) => {
+  const cached = deployIssuesCache.get(days);
+  if (cached && cached.expiresAt > Date.now()) return cached.issues;
+  const issues = searchJiraAll(deployCalendarJql(days), DEPLOY_CALENDAR_FIELDS);
+  deployIssuesCache.set(days, { expiresAt: Date.now() + DEPLOY_CACHE_TTL_MS, issues });
+  issues.catch(() => deployIssuesCache.delete(days));
+  return issues;
+};
+
 export const getDeployCalendar = async (
   req: FastifyRequest<{ Querystring: JiraDeployCalendarQuery }>,
   reply: FastifyReply,
 ): Promise<any> => {
   try {
     const { days, format } = req.query;
-    const issues = await searchJiraAll(deployCalendarJql(days), DEPLOY_CALENDAR_FIELDS);
+    const issues = await getDeployIssuesCached(days);
     const calendar = buildDeployCalendar(issues, days);
     if (format === "html") {
       return reply

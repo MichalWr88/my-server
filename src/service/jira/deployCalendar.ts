@@ -2,6 +2,8 @@ import JiraApi from "jira-client";
 import { FEATURE_TEAM_FIELD } from "./jiraService";
 
 export const DEPLOY_DATE_FIELD = "customfield_11590";
+const DEPLOYMENT_TIME_FIELD = "customfield_11596";
+const DEFAULT_DEPLOY_MINUTES = 30;
 export const DEPLOY_ACCEPTED_STATUS = "Accepted [PROD]";
 const DEPLOY_TIMEZONE = "Europe/Warsaw";
 const DAY_START_MINUTES = 7 * 60;
@@ -21,6 +23,7 @@ export const DEPLOY_CALENDAR_FIELDS = [
   "status",
   "assignee",
   DEPLOY_DATE_FIELD,
+  DEPLOYMENT_TIME_FIELD,
   FEATURE_TEAM_FIELD,
 ];
 
@@ -34,13 +37,20 @@ interface CalendarDeploy {
   featureTeam: string | null;
   ourTeam: boolean;
   time: string;
+  duration: string;
   accepted: boolean;
+}
+
+// The same deploy is repeated in every slot it occupies; `continued` marks
+// the slots after the one it starts in.
+interface SlotDeploy extends CalendarDeploy {
+  continued: boolean;
 }
 
 interface CalendarSlot {
   label: string;
   startMinutes: number;
-  deploys: CalendarDeploy[];
+  deploys: SlotDeploy[];
   acceptedCount: number;
   pendingCount: number;
   state: SlotState;
@@ -106,6 +116,18 @@ const addDays = (isoDate: string, days: number) => {
   return new Date(Date.UTC(y, m - 1, d + days));
 };
 
+const formatDuration = (minutes: number) => {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+};
+
+const countDeploys = (slots: CalendarSlot[], accepted: boolean) =>
+  new Set(
+    slots.flatMap((s) => s.deploys.filter((d) => d.accepted === accepted).map((d) => d.key)),
+  ).size;
+
 const slotState = (accepted: number, pending: number): SlotState =>
   accepted > 0 ? "reserved" : pending > 0 ? "pending" : "free";
 
@@ -163,7 +185,12 @@ export const buildDeployCalendar = (
   for (const issue of issues) {
     const raw = issue.fields[DEPLOY_DATE_FIELD];
     if (!raw) continue;
-    const local = toLocal(new Date(raw));
+    const start = new Date(raw);
+    const local = toLocal(start);
+    const rawDuration = Number(issue.fields[DEPLOYMENT_TIME_FIELD]);
+    const hasDuration = Number.isFinite(rawDuration) && rawDuration > 0;
+    const durationMinutes = hasDuration ? rawDuration : DEFAULT_DEPLOY_MINUTES;
+    const end = toLocal(new Date(start.getTime() + durationMinutes * 60_000));
     const status: string = issue.fields.status?.name ?? "Unknown";
     const featureTeam: string | null = issue.fields[FEATURE_TEAM_FIELD]?.value ?? null;
     const deploy: CalendarDeploy = {
@@ -173,26 +200,33 @@ export const buildDeployCalendar = (
       assignee: issue.fields.assignee?.displayName ?? null,
       featureTeam,
       ourTeam: featureTeam === OUR_FEATURE_TEAM,
-      time: `${local.date} ${minutesToLabel(local.minutes)}`,
+      time: `${local.date} ${minutesToLabel(local.minutes)}–${minutesToLabel(end.minutes)}`,
+      duration: hasDuration
+        ? formatDuration(durationMinutes)
+        : `${formatDuration(durationMinutes)} (domyślnie, brak Deployment Time)`,
       accepted: status === DEPLOY_ACCEPTED_STATUS,
     };
     const day = daysByDate.get(local.date);
-    if (!day || local.minutes < DAY_START_MINUTES || local.minutes >= DAY_END_MINUTES) {
+    const endMinutes = local.minutes + durationMinutes;
+    if (!day || endMinutes <= DAY_START_MINUTES || local.minutes >= DAY_END_MINUTES) {
       hidden.push(deploy);
       continue;
     }
-    const slot = day.slots[Math.floor((local.minutes - DAY_START_MINUTES) / SLOT_MINUTES)];
-    slot.deploys.push(deploy);
-    if (deploy.accepted) slot.acceptedCount++;
-    else slot.pendingCount++;
+    if (deploy.accepted) day.acceptedCount++;
+    else day.pendingCount++;
+    for (const slot of day.slots) {
+      const slotEnd = slot.startMinutes + SLOT_MINUTES;
+      if (slotEnd <= local.minutes || slot.startMinutes >= endMinutes) continue;
+      slot.deploys.push({ ...deploy, continued: slot.startMinutes > local.minutes });
+      if (deploy.accepted) slot.acceptedCount++;
+      else slot.pendingCount++;
+    }
   }
 
   const allWindows: HourWindow[] = [];
   for (const day of calendarDays) {
     for (const slot of day.slots) {
       slot.state = slotState(slot.acceptedCount, slot.pendingCount);
-      day.acceptedCount += slot.acceptedCount;
-      day.pendingCount += slot.pendingCount;
       if (!day.freeze && !slot.past && slot.acceptedCount === 0) day.freeSlots++;
     }
     if (day.freeze) continue;
@@ -208,8 +242,8 @@ export const buildDeployCalendar = (
         dayLabel: day.label,
         label: `${minutesToLabel(start)}–${minutesToLabel(start + 60)}`,
         freeSlots,
-        acceptedCount: hourSlots.reduce((n, s) => n + s.acceptedCount, 0),
-        pendingCount: hourSlots.reduce((n, s) => n + s.pendingCount, 0),
+        acceptedCount: countDeploys(hourSlots, true),
+        pendingCount: countDeploys(hourSlots, false),
       });
     }
     windows.sort(compareWindows);

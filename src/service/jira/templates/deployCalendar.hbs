@@ -71,6 +71,7 @@
   .dep.acc { border-color: var(--reserved-border); color: var(--reserved-text); }
   .dep.pen { border-color: var(--pending-border); color: var(--pending-text); }
   .dep b { font-weight: 600; }
+  .dep.cont { font-style: italic; opacity: .8; border-left-style: dotted; }
   .dep.ours { font-weight: 700; background: #ddf4ff; box-shadow: inset 0 0 0 2px #0969da; border-left-width: 5px; }
   .dep.ours::before { content: "★ "; color: #0969da; }
   @media (prefers-color-scheme: dark) { .dep.ours { background: #0c2d6b; box-shadow: inset 0 0 0 2px #4493f8; } .dep.ours::before { color: #4493f8; } }
@@ -142,7 +143,7 @@
         <td class="time{{#if isHour}} hour{{/if}}">{{label}}</td>
         {{#each cells}}
         <td class="{{#if freeze}}freeze{{else}}{{state}}{{/if}}{{#if past}} past{{/if}}{{#if isHour}} hour{{/if}}">
-          {{#if deploys.length}}<div class="slot">{{#each deploys}}<a class="dep {{#if accepted}}acc{{else}}pen{{/if}}{{#if ourTeam}} ours{{/if}}" href="https://{{@root.jiraHost}}/browse/{{key}}" target="_blank" rel="noopener" aria-label="{{key}} {{summary}}" data-key="{{key}}" data-summary="{{summary}}" data-status="{{status}}" data-team="{{featureTeam}}" data-assignee="{{assignee}}" data-time="{{time}}"><b>{{key}}</b> {{summary}}</a>{{/each}}</div>{{/if}}
+          {{#if deploys.length}}<div class="slot">{{#each deploys}}<a class="dep {{#if accepted}}acc{{else}}pen{{/if}}{{#if ourTeam}} ours{{/if}}{{#if continued}} cont{{/if}}" href="https://{{@root.jiraHost}}/browse/{{key}}" target="_blank" rel="noopener" aria-label="{{key}} {{summary}}" data-key="{{key}}" data-summary="{{summary}}" data-status="{{status}}" data-team="{{featureTeam}}" data-assignee="{{assignee}}" data-time="{{time}}" data-duration="{{duration}}">{{#if continued}}↳ <b>{{key}}</b>{{else}}<b>{{key}}</b> {{summary}}{{/if}}</a>{{/each}}</div>{{/if}}
         </td>
         {{/each}}
       </tr>
@@ -157,9 +158,9 @@
   <details>
     <summary>Ukryte wdrożenia poza oknem {{range}} lub w weekend ({{hidden.length}})</summary>
     <table style="margin-top:10px">
-      <tr><th>Key</th><th>Termin</th><th>Status</th><th>Feature Team</th><th>Summary</th></tr>
+      <tr><th>Key</th><th>Termin</th><th>Czas</th><th>Status</th><th>Feature Team</th><th>Summary</th></tr>
       {{#each hidden}}
-      <tr{{#if ourTeam}} class="ours-row"{{/if}}><td>{{#if ourTeam}}★ {{/if}}<a href="https://{{@root.jiraHost}}/browse/{{key}}" target="_blank" rel="noopener">{{key}}</a></td><td>{{time}}</td><td>{{status}}</td><td>{{#if featureTeam}}{{featureTeam}}{{else}}-{{/if}}</td><td>{{summary}}</td></tr>
+      <tr{{#if ourTeam}} class="ours-row"{{/if}}><td>{{#if ourTeam}}★ {{/if}}<a href="https://{{@root.jiraHost}}/browse/{{key}}" target="_blank" rel="noopener">{{key}}</a></td><td>{{time}}</td><td>{{duration}}</td><td>{{status}}</td><td>{{#if featureTeam}}{{featureTeam}}{{else}}-{{/if}}</td><td>{{summary}}</td></tr>
       {{/each}}
     </table>
   </details>
@@ -170,7 +171,7 @@
 <script>
 (function () {
   var tip = document.getElementById("tip");
-  var rows = [["Feature Team", "team"], ["Status", "status"], ["Termin", "time"], ["Assignee", "assignee"]];
+  var rows = [["Feature Team", "team"], ["Status", "status"], ["Termin", "time"], ["Czas trwania", "duration"], ["Assignee", "assignee"]];
   function show(el) {
     tip.textContent = "";
     var title = document.createElement("div");

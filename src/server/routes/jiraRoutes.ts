@@ -37,6 +37,7 @@ import {
   copyComponentsToLabelsForCurrentSprint,
   getGroupedSprintIssues,
   getGroupedSprintIssuesHTML,
+  getSprintPresentationData,
   getTntEpics,
   getDeployCalendar,
 } from "../../service/jira/jiraController";
@@ -273,6 +274,13 @@ export const jiraRoutes = async (server: FastifyInstance) => {
       preHandler: [server.authenticate],
     },
     getGroupedSprintIssuesHTML
+  );
+  server.get(
+    "/sprint/current/presentation-data",
+    {
+      preHandler: [server.authenticate],
+    },
+    getSprintPresentationData
   );
   server.get(
     "/sprint/current/copy-components-to-labels",
