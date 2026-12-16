@@ -68,3 +68,9 @@ export const editBookmarkSchema = z
   .partial()
   .refine(atLeastOneField, emptyPatch);
 export type EditBookmarkInput = z.infer<typeof editBookmarkSchema>;
+
+export const semanticSearchSchema = z.object({
+  q: z.string().trim().min(1),
+  limit: z.coerce.number().int().min(1).max(50).default(10),
+  collectionId: z.coerce.number().int().safe().optional(),
+});

@@ -6,8 +6,8 @@ import { userRoutes } from "./userRoutes";
 import { mikrusRoutes } from "./mikrusRoutes";
 import { raindropRoutes } from "./raindropRoutes";
 import { getRaindropDataSource } from "../../raindrop-data-source";
+import { getEmbedding } from "../../service/n8n/n8nEmbeddingProvider";
 import { RaindropClient } from "../../service/raindrop/raindropClient";
-import { RaindropError } from "../../service/raindrop/raindropErrors";
 import { RaindropService } from "../../service/raindrop/raindropService";
 import { createRaindropStore } from "../../service/raindrop/raindropStore";
 
@@ -21,9 +21,7 @@ export const setRouting = (server: FastifyInstance) => {
     service: new RaindropService(
       new RaindropClient(process.env.RAINDROP_TOKEN),
       createRaindropStore(getRaindropDataSource),
-      async () => {
-        throw new RaindropError(503, "Embedding webhook is not configured");
-      }
+      getEmbedding
     ),
   });
 };

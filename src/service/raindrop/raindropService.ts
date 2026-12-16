@@ -12,7 +12,10 @@ import {
   EditCollectionInput,
   EditTagInput,
 } from "./raindropSchema";
-import { RaindropStore } from "./raindropStore";
+import { RaindropStore, SemanticHit } from "./raindropStore";
+
+// Raindrop's system collection that stands for every collection except the trash.
+export const ALL_COLLECTIONS = 0;
 
 export interface CollectionView {
   id: number;
@@ -232,6 +235,18 @@ export class RaindropService {
     const { tags, ...stored } = patch;
     await this.store.updateBookmark(id, stored);
     return toBookmarkView(updated);
+  }
+
+  async semanticSearch(
+    q: string,
+    limit: number,
+    collectionId?: number
+  ): Promise<SemanticHit[]> {
+    return this.store.semanticSearch(
+      await this.embed(q),
+      limit,
+      collectionId === ALL_COLLECTIONS ? undefined : collectionId
+    );
   }
 
   private async saveCollection(

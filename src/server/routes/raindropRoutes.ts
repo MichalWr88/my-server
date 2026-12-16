@@ -11,11 +11,13 @@ import {
   idParamsSchema,
   readableCollectionParamsSchema,
   searchBookmarksSchema,
+  semanticSearchSchema,
   tagParamsSchema,
 } from "../../service/raindrop/raindropSchema";
-import { RaindropService } from "../../service/raindrop/raindropService";
-
-const ALL_COLLECTIONS = 0;
+import {
+  ALL_COLLECTIONS,
+  RaindropService,
+} from "../../service/raindrop/raindropService";
 
 export const raindropRoutes: FastifyPluginAsync<{
   service: RaindropService;
@@ -76,6 +78,13 @@ export const raindropRoutes: FastifyPluginAsync<{
     "/bookmarks",
     { preHandler, schema: { querystring: searchBookmarksSchema } },
     (req) => service.searchBookmarks(ALL_COLLECTIONS, req.query)
+  );
+
+  server.get(
+    "/bookmarks/semantic",
+    { preHandler, schema: { querystring: semanticSearchSchema } },
+    ({ query: { q, limit, collectionId } }) =>
+      service.semanticSearch(q, limit, collectionId)
   );
 
   server.get(

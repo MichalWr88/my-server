@@ -29,6 +29,16 @@ let collections: Map<number, { name: string; description: string | null }>;
 let tags: Map<string, string | null>;
 let failWith: Error | undefined;
 
+const hit = {
+  id: 10,
+  title: "Title",
+  excerpt: "Excerpt",
+  note: "Notatka",
+  link: "https://example.com",
+  collectionId: 1,
+  score: 0.9,
+};
+
 const called = (method: string) => calls.filter(([name]) => name === method);
 
 const fakeClient = {
@@ -108,7 +118,7 @@ const fakeStore: RaindropStore = {
   },
   async semanticSearch(embedding, limit, collectionId) {
     calls.push(["store.semanticSearch", embedding, limit, collectionId]);
-    return [];
+    return [hit];
   },
 };
 
@@ -173,7 +183,10 @@ beforeEach(async () => {
     service: new RaindropService(
       fakeClient as unknown as RaindropClient,
       fakeStore,
-      async () => [1, 2, 3]
+      async (text) => {
+        calls.push(["embed", text]);
+        return [1, 2, 3];
+      }
     ),
   });
   await app.ready();
@@ -194,6 +207,7 @@ describe("raindrop routes", () => {
       ["GET", "/bookmarks"],
       ["GET", "/collections/3/bookmarks"],
       ["PATCH", "/bookmarks/10", { title: "X" }],
+      ["GET", "/bookmarks/semantic?q=x"],
     ];
     for (const [method, url, payload] of routes) {
       const response = await app.inject({ method, url: `/api/raindrop${url}`, payload });
@@ -458,6 +472,40 @@ describe("bookmarks", () => {
         400,
         JSON.stringify(body).slice(0, 40)
       );
+    }
+    assert.deepEqual(calls, []);
+  });
+});
+
+describe("semantic search", () => {
+  test("embeds the query and searches the stored vectors", async () => {
+    assert.deepEqual(
+      await send("GET", "/bookmarks/semantic?q=testowanie%20bazy&collectionId=1"),
+      { status: 200, body: [hit] }
+    );
+    assert.deepEqual(calls, [
+      ["embed", "testowanie bazy"],
+      ["store.semanticSearch", [1, 2, 3], 10, 1],
+    ]);
+  });
+
+  test("searches all collections by default", async () => {
+    await send("GET", "/bookmarks/semantic?q=x&limit=50");
+    assert.deepEqual(called("store.semanticSearch"), [
+      ["store.semanticSearch", [1, 2, 3], 50, undefined],
+    ]);
+  });
+
+  test("treats collection 0 as all collections, like Raindrop does", async () => {
+    await send("GET", "/bookmarks/semantic?q=x&collectionId=0");
+    assert.deepEqual(called("store.semanticSearch"), [
+      ["store.semanticSearch", [1, 2, 3], 10, undefined],
+    ]);
+  });
+
+  test("rejects a blank query and an invalid limit", async () => {
+    for (const query of ["", "q=", "q=%20%20", "q=x&limit=51", "q=x&limit=0"]) {
+      assert.equal((await send("GET", `/bookmarks/semantic?${query}`)).status, 400, query);
     }
     assert.deepEqual(calls, []);
   });
