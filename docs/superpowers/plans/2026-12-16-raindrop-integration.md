@@ -358,3 +358,12 @@ ON CONFLICT (id) DO UPDATE SET collection_id = EXCLUDED.collection_id, title = E
 ## Sposób wykonania
 
 Rekomendacja: **Native** (superpowers:executing-plans), czyli jedna sesja i przegląd całej gałęzi na końcu. Zadań jest mało, a każde korzysta z interfejsów poprzedniego. Alternatywa to **Subagent-driven**: osobny agent i przegląd dla każdego zadania, dokładniej, ale drożej.
+
+## Zmiany po przeglądzie
+
+Przegląd gałęzi wykazał, że plan w kilku miejscach pozwalał zgubić dane. Obowiązuje kod i [docs/raindrop-n8n.md](../../raindrop-n8n.md):
+
+- Usunięcie kolekcji i synchronizacja nie kasują wierszy zakładek, tylko ustawiają `missing_since`.
+- `original` trzyma ostatni tekst napisany przez człowieka, osobno dla każdego pola, a nie tylko pierwszy.
+- Nowa kolumna `translated_at` oddziela „przetłumacz” od „policz wektor”.
+- Każdy zapis sprawdza najpierw, czy baza działa, i dopiero potem zmienia Raindrop.

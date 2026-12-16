@@ -40,8 +40,6 @@ describe("raindropStore", { skip: !url && "RAINDROP_TEST_DB_URL not set" }, () =
        VALUES ($1, $2, $3, $4, '{}', $5::vector)`,
       [id, collectionId, `t${id}`, `https://e.com/${id}`, embedding && JSON.stringify(embedding)]
     );
-  const hasEmbedding = async (id: number): Promise<boolean> =>
-    (await db.query(`SELECT embedding IS NOT NULL AS has FROM bookmarks WHERE id = $1`, [id]))[0].has;
   const bookmarkIds = async (): Promise<number[]> =>
     (await db.query(`SELECT id FROM bookmarks ORDER BY id`)).map((r: { id: number }) => r.id);
 
@@ -85,14 +83,55 @@ describe("raindropStore", { skip: !url && "RAINDROP_TEST_DB_URL not set" }, () =
     assert.deepEqual(plain(await store.listTags()), [{ name: "new", description: "opis" }]);
   });
 
-  test("updateBookmark drops the vector only when a text changes", async () => {
-    await insertBookmark(10, 1, unitVector(0));
+  const insertTranslated = async (id: number) => {
+    await insertBookmark(id, 1, unitVector(0));
+    await db.query(
+      `UPDATE bookmarks SET title = 'Title', excerpt = 'Excerpt', note = 'Notatka', translated_at = now(),
+         original = '{"title": "Tytuł", "excerpt": "Opis", "note": "Note"}'
+       WHERE id = $1`,
+      [id]
+    );
+  };
+  const state = async (id: number) => {
+    const [row] = await db.query(
+      `SELECT collection_id, title, original, embedding IS NOT NULL AS embedded,
+              translated_at IS NOT NULL AS translated
+       FROM bookmarks WHERE id = $1`,
+      [id]
+    );
+    return { ...row };
+  };
+  const original = { title: "Tytuł", excerpt: "Opis", note: "Note" };
+
+  test("updateBookmark keeps the vector and translation when only the collection changes", async () => {
+    await insertTranslated(10);
     await store.updateBookmark(10, { collectionId: 2 });
-    assert.equal(await hasEmbedding(10), true);
-    await store.updateBookmark(10, { title: "New" });
-    assert.equal(await hasEmbedding(10), false);
-    const [row] = await db.query(`SELECT collection_id, title FROM bookmarks`);
-    assert.deepEqual({ ...row }, { collection_id: 2, title: "New" });
+    assert.deepEqual(await state(10), {
+      collection_id: 2, title: "Title", original, embedded: true, translated: true,
+    });
+  });
+
+  test("updateBookmark asks for a new translation and vector when a text changes", async () => {
+    await insertTranslated(10);
+    await store.updateBookmark(10, { title: "Nowy" });
+    assert.deepEqual(await state(10), {
+      collection_id: 1,
+      title: "Nowy",
+      original: { ...original, title: "Nowy" },
+      embedded: false,
+      translated: false,
+    });
+  });
+
+  test("updateBookmark keeps the originals of fields sent back unchanged", async () => {
+    await insertTranslated(10);
+    await store.updateBookmark(10, { title: "Title", excerpt: "Excerpt", note: "" });
+    assert.deepEqual((await state(10)).original, { ...original, note: "" });
+    await insertTranslated(11);
+    await store.updateBookmark(11, { title: "Title" });
+    assert.deepEqual(await state(11), {
+      collection_id: 1, title: "Title", original, embedded: true, translated: true,
+    });
   });
 
   test("updateBookmark ignores an empty patch and an unknown bookmark", async () => {
@@ -125,13 +164,29 @@ describe("raindropStore", { skip: !url && "RAINDROP_TEST_DB_URL not set" }, () =
     );
   });
 
-  test("deleteCollections removes the collection with its bookmarks and nothing else", async () => {
+  test("deleteCollections hides its bookmarks from search but keeps their rows", async () => {
     await store.saveCollection(1, "Dev");
     await store.saveCollection(2, "Ops");
-    await insertBookmark(10, 1, null);
-    await insertBookmark(12, 2, null);
+    await insertBookmark(10, 1, unitVector(0));
+    await insertBookmark(12, 2, unitVector(0));
     await store.deleteCollections([1]);
-    assert.deepEqual(await bookmarkIds(), [12]);
     assert.deepEqual((await store.listCollections()).map((c) => c.id), [2]);
+    assert.deepEqual(await bookmarkIds(), [10, 12]);
+    assert.deepEqual(
+      (await store.semanticSearch(unitVector(0), 10)).map((h) => h.id),
+      [12]
+    );
+  });
+
+  test("assertWritable passes on a migrated database and gives 503 without tables", async () => {
+    await store.assertWritable();
+    const runner = db.createQueryRunner();
+    await runner.query(`ALTER TABLE tags RENAME TO tags_hidden`);
+    try {
+      await assert.rejects(store.assertWritable(), { name: "RaindropError", statusCode: 503 });
+    } finally {
+      await runner.query(`ALTER TABLE tags_hidden RENAME TO tags`);
+      await runner.release();
+    }
   });
 });

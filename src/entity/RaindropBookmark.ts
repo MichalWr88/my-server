@@ -30,16 +30,24 @@ export class RaindropBookmark {
   @Column("text")
   link!: string;
 
-  // Texts as they were before n8n translated them; written once, on first insert.
+  // The last texts a person wrote, per field; title, excerpt and note hold the translation.
   @Column("jsonb")
   original!: { title: string; excerpt: string; note: string };
 
-  // NULL means "n8n has to (re)process this bookmark".
+  // NULL means "n8n has to translate this bookmark".
+  @Column("timestamptz", { name: "translated_at", nullable: true })
+  translatedAt!: Date | null;
+
+  // NULL means "n8n has to compute the vector".
   @Column("vector", { length: EMBEDDING_DIMENSIONS, nullable: true, select: false })
   embedding!: number[] | null;
 
   @Column("text", { name: "embedding_model", nullable: true })
   embeddingModel!: string | null;
+
+  // Set when the bookmark is gone from Raindrop. The row stays, because it holds the originals.
+  @Column("timestamptz", { name: "missing_since", nullable: true })
+  missingSince!: Date | null;
 
   @UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
   updatedAt!: Date;

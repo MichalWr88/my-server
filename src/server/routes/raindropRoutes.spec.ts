@@ -28,6 +28,7 @@ let rdBookmark: RdBookmark;
 let collections: Map<number, { name: string; description: string | null }>;
 let tags: Map<string, string | null>;
 let failWith: Error | undefined;
+let databaseDown: boolean;
 
 const hit = {
   id: 10,
@@ -85,6 +86,9 @@ const fakeClient = {
 };
 
 const fakeStore: RaindropStore = {
+  async assertWritable() {
+    if (databaseDown) throw new RaindropError(503, "Raindrop database is unavailable");
+  },
   async listCollections() {
     return [...collections].map(([id, c]) => ({ id, ...c }));
   },
@@ -141,6 +145,7 @@ const send = async (
 beforeEach(async () => {
   calls = [];
   failWith = undefined;
+  databaseDown = false;
   rdCollections = [
     { _id: 1, title: "Root", count: 3 },
     { _id: 2, title: "Child", count: 1, parent: { $id: 1 } },
@@ -222,6 +227,21 @@ describe("raindrop routes", () => {
       status: 429,
       body: { message: "Raindrop rate limit exceeded, retry later" },
     });
+  });
+
+  test("nothing is written to Raindrop when the database is unavailable", async () => {
+    databaseDown = true;
+    const writes: [InjectOptions["method"], string, object][] = [
+      ["POST", "/collections", { name: "X" }],
+      ["PATCH", "/collections/3", { name: "X" }],
+      ["DELETE", "/collections", { ids: [3] }],
+      ["PATCH", "/tags/api", { name: "X" }],
+      ["PATCH", "/bookmarks/10", { title: "X" }],
+    ];
+    for (const [method, url, payload] of writes) {
+      assert.equal((await send(method, url, payload)).status, 503, `${method} ${url}`);
+    }
+    assert.deepEqual(calls, []);
   });
 
   test("an unexpected error does not leak its message", async () => {

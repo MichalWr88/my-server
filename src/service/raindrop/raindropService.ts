@@ -90,7 +90,8 @@ const findDescendants = (
   return [...found];
 };
 
-// Every write goes to Raindrop first: if the database write then fails, the n8n sync repairs it.
+// Every write checks the database, then goes to Raindrop, then to the database. Without the
+// check an unavailable database would report failure after Raindrop had already changed.
 export class RaindropService {
   constructor(
     private readonly client: RaindropClient,
@@ -114,6 +115,7 @@ export class RaindropService {
     description,
     parentId,
   }: AddCollectionInput): Promise<CollectionView> {
+    await this.store.assertWritable();
     const created = await this.client.createCollection(name, parentId);
     return this.saveCollection(created, description);
   }
@@ -122,6 +124,7 @@ export class RaindropService {
     id: number,
     { name, description }: EditCollectionInput
   ): Promise<CollectionView> {
+    await this.store.assertWritable();
     const collection =
       name === undefined
         ? await this.client.getCollection(id)
@@ -130,6 +133,7 @@ export class RaindropService {
   }
 
   async deleteCollections(requested: number[]): Promise<{ deleted: number[] }> {
+    await this.store.assertWritable();
     const ids = [...new Set(requested)];
     const collections = await this.client.getCollections();
 
@@ -191,6 +195,7 @@ export class RaindropService {
     currentName: string,
     { name = currentName, description }: EditTagInput
   ): Promise<TagView> {
+    await this.store.assertWritable();
     const tags = await this.getTags();
     const tag = tags.find((t) => t.name === currentName);
     if (!tag) {
@@ -231,6 +236,7 @@ export class RaindropService {
     id: number,
     patch: EditBookmarkInput
   ): Promise<BookmarkView> {
+    await this.store.assertWritable();
     const updated = await this.client.updateBookmark(id, patch);
     const { tags, ...stored } = patch;
     await this.store.updateBookmark(id, stored);

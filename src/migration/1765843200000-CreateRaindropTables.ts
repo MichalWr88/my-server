@@ -27,8 +27,10 @@ export class CreateRaindropTables1765843200000 implements MigrationInterface {
         note text NOT NULL DEFAULT '',
         link text NOT NULL,
         original jsonb NOT NULL,
+        translated_at timestamptz,
         embedding vector(1024),
         embedding_model text,
+        missing_since timestamptz,
         updated_at timestamptz NOT NULL DEFAULT now()
       )`);
     await queryRunner.query(
