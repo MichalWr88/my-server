@@ -37,6 +37,13 @@ jobs:
           echo MIKRUS_HOST=${{ secrets.MIKRUS_HOST }} >> .env
           echo N8N_HOST=${{ secrets.N8N_HOST }} >> .env
           echo N8N_WEBHOOK_CALENDAR=${{ secrets.N8N_WEBHOOK_CALENDAR }} >> .env
+          echo N8N_WEBHOOK_EMBEDDING=${{ secrets.N8N_WEBHOOK_EMBEDDING }} >> .env
+          echo RAINDROP_TOKEN=${{ secrets.RAINDROP_TOKEN }} >> .env
+          echo RAINDROP_DB_HOST=${{ secrets.RAINDROP_DB_HOST }} >> .env
+          echo RAINDROP_DB_PORT=${{ secrets.RAINDROP_DB_PORT }} >> .env
+          echo RAINDROP_DB_USERNAME=${{ secrets.RAINDROP_DB_USERNAME }} >> .env
+          echo RAINDROP_DB_PASSWORD=${{ secrets.RAINDROP_DB_PASSWORD }} >> .env
+          echo RAINDROP_DB_DATABASE=${{ secrets.RAINDROP_DB_DATABASE }} >> .env
 
       - run: npm run build
       - run: |
