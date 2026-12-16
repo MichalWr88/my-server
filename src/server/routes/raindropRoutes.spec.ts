@@ -7,7 +7,9 @@ import {
   validatorCompiler,
 } from "fastify-type-provider-zod";
 import {
+  BookmarkQuery,
   RaindropClient,
+  RdBookmark,
   RdCollection,
   RdTag,
 } from "../../service/raindrop/raindropClient";
@@ -22,6 +24,7 @@ let app: FastifyInstance;
 let calls: Call[];
 let rdCollections: RdCollection[];
 let rdTags: RdTag[];
+let rdBookmark: RdBookmark;
 let collections: Map<number, { name: string; description: string | null }>;
 let tags: Map<string, string | null>;
 let failWith: Error | undefined;
@@ -59,6 +62,15 @@ const fakeClient = {
   },
   async renameTag(from: string, to: string) {
     calls.push(["client.renameTag", from, to]);
+  },
+  async getBookmarks(collectionId: number, query: BookmarkQuery) {
+    calls.push(["client.getBookmarks", collectionId, query]);
+    return { items: [rdBookmark], count: 51 };
+  },
+  async updateBookmark(id: number, { collectionId, ...fields }: any) {
+    calls.push(["client.updateBookmark", id, { ...fields, ...(collectionId && { collectionId }) }]);
+    if (failWith) throw failWith;
+    return { ...rdBookmark, ...fields };
   },
 };
 
@@ -128,6 +140,17 @@ beforeEach(async () => {
     { _id: "api", count: 100 },
     { _id: "ci/cd", count: 2 },
   ];
+  rdBookmark = {
+    _id: 10,
+    title: "Title",
+    excerpt: "Excerpt",
+    note: "Notatka",
+    link: "https://example.com",
+    tags: ["api"],
+    collection: { $id: 3 },
+    created: "2025-01-01T00:00:00.000Z",
+    lastUpdate: "2025-01-02T00:00:00.000Z",
+  };
   collections = new Map([[1, { name: "Root", description: "opis" }]]);
   tags = new Map<string, string | null>([
     ["api", "opis api"],
@@ -168,6 +191,9 @@ describe("raindrop routes", () => {
       ["GET", "/tags"],
       ["POST", "/tags", { name: "X" }],
       ["PATCH", "/tags/api", { name: "X" }],
+      ["GET", "/bookmarks"],
+      ["GET", "/collections/3/bookmarks"],
+      ["PATCH", "/bookmarks/10", { title: "X" }],
     ];
     for (const [method, url, payload] of routes) {
       const response = await app.inject({ method, url: `/api/raindrop${url}`, payload });
@@ -336,5 +362,103 @@ describe("tags", () => {
   test("PATCH rejects an unknown tag and an empty body", async () => {
     assert.equal((await send("PATCH", "/tags/nope", { name: "x" })).status, 404);
     assert.equal((await send("PATCH", "/tags/api", {})).status, 400);
+  });
+});
+
+describe("bookmarks", () => {
+  const view = {
+    id: 10,
+    title: "Title",
+    excerpt: "Excerpt",
+    note: "Notatka",
+    link: "https://example.com",
+    tags: ["api"],
+    collectionId: 3,
+    created: "2025-01-01T00:00:00.000Z",
+    lastUpdate: "2025-01-02T00:00:00.000Z",
+  };
+
+  test("GET /bookmarks searches all collections with default paging", async () => {
+    assert.deepEqual(await send("GET", "/bookmarks"), {
+      status: 200,
+      body: { items: [view], count: 51, page: 0, perpage: 25 },
+    });
+    assert.deepEqual(calls, [["client.getBookmarks", 0, { page: 0, perpage: 25 }]]);
+  });
+
+  test("GET /bookmarks passes the phrase and paging on", async () => {
+    const { body } = await send("GET", "/bookmarks?search=baza%20danych&page=2&perpage=50");
+    assert.equal(body.page, 2);
+    assert.equal(body.perpage, 50);
+    assert.deepEqual(calls, [
+      ["client.getBookmarks", 0, { search: "baza danych", page: 2, perpage: 50 }],
+    ]);
+  });
+
+  test("GET /bookmarks rejects paging Raindrop does not support", async () => {
+    for (const query of ["perpage=51", "perpage=0", "page=-1", "page=x"]) {
+      assert.equal((await send("GET", `/bookmarks?${query}`)).status, 400, query);
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  test("GET /collections/:id/bookmarks searches one collection, including Unsorted", async () => {
+    assert.equal((await send("GET", "/collections/3/bookmarks?search=x")).status, 200);
+    assert.equal((await send("GET", "/collections/-1/bookmarks")).status, 200);
+    assert.deepEqual(calls, [
+      ["client.getBookmarks", 3, { search: "x", page: 0, perpage: 25 }],
+      ["client.getBookmarks", -1, { page: 0, perpage: 25 }],
+    ]);
+  });
+
+  test("PATCH writes to Raindrop first, then stores the same fields", async () => {
+    const { status, body } = await send("PATCH", "/bookmarks/10", { title: "New" });
+    assert.equal(status, 200);
+    assert.deepEqual(body, { ...view, title: "New" });
+    assert.deepEqual(calls, [
+      ["client.updateBookmark", 10, { title: "New" }],
+      ["store.updateBookmark", 10, { title: "New" }],
+    ]);
+  });
+
+  test("PATCH sends tags to Raindrop only", async () => {
+    const { body } = await send("PATCH", "/bookmarks/10", { tags: ["ai"], collectionId: 1 });
+    assert.deepEqual(body.tags, ["ai"]);
+    assert.deepEqual(calls, [
+      ["client.updateBookmark", 10, { tags: ["ai"], collectionId: 1 }],
+      ["store.updateBookmark", 10, { collectionId: 1 }],
+    ]);
+  });
+
+  test("PATCH allows clearing the note", async () => {
+    assert.equal((await send("PATCH", "/bookmarks/10", { note: "" })).status, 200);
+    assert.deepEqual(called("store.updateBookmark"), [["store.updateBookmark", 10, { note: "" }]]);
+  });
+
+  test("PATCH leaves the database alone when Raindrop fails", async () => {
+    failWith = new RaindropError(429, "Raindrop rate limit exceeded, retry later");
+    assert.equal((await send("PATCH", "/bookmarks/10", { title: "New" })).status, 429);
+    assert.deepEqual(called("store.updateBookmark"), []);
+  });
+
+  test("PATCH rejects invalid input", async () => {
+    const invalid = [
+      {},
+      { title: "" },
+      { title: "x".repeat(1001) },
+      { excerpt: "x".repeat(10001) },
+      { note: "x".repeat(10001) },
+      { link: "not a url" },
+      { collectionId: -99 },
+      { collectionId: 0 },
+    ];
+    for (const body of invalid) {
+      assert.equal(
+        (await send("PATCH", "/bookmarks/10", body)).status,
+        400,
+        JSON.stringify(body).slice(0, 40)
+      );
+    }
+    assert.deepEqual(calls, []);
   });
 });

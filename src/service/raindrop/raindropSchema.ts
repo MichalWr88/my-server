@@ -44,3 +44,27 @@ export const editTagSchema = z
   .partial()
   .refine(atLeastOneField, emptyPatch);
 export type EditTagInput = z.infer<typeof editTagSchema>;
+
+// Reading also accepts the system collections.
+export const readableCollectionParamsSchema = z.object({
+  id: z.coerce.number().int().safe(),
+});
+
+export const searchBookmarksSchema = z.object({
+  search: z.string().optional(),
+  page: z.coerce.number().int().min(0).default(0),
+  perpage: z.coerce.number().int().min(1).max(50).default(25),
+});
+
+export const editBookmarkSchema = z
+  .object({
+    title: z.string().trim().min(1).max(1000),
+    excerpt: z.string().max(10000),
+    note: z.string().max(10000),
+    link: z.string().url(),
+    tags: z.array(name),
+    collectionId: writableId,
+  })
+  .partial()
+  .refine(atLeastOneField, emptyPatch);
+export type EditBookmarkInput = z.infer<typeof editBookmarkSchema>;

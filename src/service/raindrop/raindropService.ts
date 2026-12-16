@@ -1,8 +1,14 @@
-import { RaindropClient, RdCollection } from "./raindropClient";
+import {
+  BookmarkQuery,
+  RaindropClient,
+  RdBookmark,
+  RdCollection,
+} from "./raindropClient";
 import { RaindropError } from "./raindropErrors";
 import {
   AddCollectionInput,
   AddTagInput,
+  EditBookmarkInput,
   EditCollectionInput,
   EditTagInput,
 } from "./raindropSchema";
@@ -21,6 +27,37 @@ export interface TagView {
   count: number;
   description: string | null;
 }
+
+export interface BookmarkView {
+  id: number;
+  title: string;
+  excerpt: string;
+  note: string;
+  link: string;
+  tags: string[];
+  collectionId: number;
+  created: string;
+  lastUpdate: string;
+}
+
+export interface BookmarkPage {
+  items: BookmarkView[];
+  count: number;
+  page: number;
+  perpage: number;
+}
+
+const toBookmarkView = (bookmark: RdBookmark): BookmarkView => ({
+  id: bookmark._id,
+  title: bookmark.title,
+  excerpt: bookmark.excerpt,
+  note: bookmark.note,
+  link: bookmark.link,
+  tags: bookmark.tags,
+  collectionId: bookmark.collection.$id,
+  created: bookmark.created,
+  lastUpdate: bookmark.lastUpdate,
+});
 
 const toCollectionView = (
   collection: RdCollection,
@@ -169,6 +206,32 @@ export class RaindropService {
       count: tag.count,
       description: await this.store.saveTag(name, description),
     };
+  }
+
+  async searchBookmarks(
+    collectionId: number,
+    query: BookmarkQuery
+  ): Promise<BookmarkPage> {
+    const { items, count } = await this.client.getBookmarks(
+      collectionId,
+      query
+    );
+    return {
+      items: items.map(toBookmarkView),
+      count,
+      page: query.page,
+      perpage: query.perpage,
+    };
+  }
+
+  async editBookmark(
+    id: number,
+    patch: EditBookmarkInput
+  ): Promise<BookmarkView> {
+    const updated = await this.client.updateBookmark(id, patch);
+    const { tags, ...stored } = patch;
+    await this.store.updateBookmark(id, stored);
+    return toBookmarkView(updated);
   }
 
   private async saveCollection(

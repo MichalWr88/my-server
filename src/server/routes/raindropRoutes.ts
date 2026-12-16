@@ -5,12 +5,17 @@ import {
   addCollectionSchema,
   addTagSchema,
   deleteCollectionsSchema,
+  editBookmarkSchema,
   editCollectionSchema,
   editTagSchema,
   idParamsSchema,
+  readableCollectionParamsSchema,
+  searchBookmarksSchema,
   tagParamsSchema,
 } from "../../service/raindrop/raindropSchema";
 import { RaindropService } from "../../service/raindrop/raindropService";
+
+const ALL_COLLECTIONS = 0;
 
 export const raindropRoutes: FastifyPluginAsync<{
   service: RaindropService;
@@ -65,5 +70,29 @@ export const raindropRoutes: FastifyPluginAsync<{
     "/tags/:name",
     { preHandler, schema: { params: tagParamsSchema, body: editTagSchema } },
     (req) => service.editTag(req.params.name, req.body)
+  );
+
+  server.get(
+    "/bookmarks",
+    { preHandler, schema: { querystring: searchBookmarksSchema } },
+    (req) => service.searchBookmarks(ALL_COLLECTIONS, req.query)
+  );
+
+  server.get(
+    "/collections/:id/bookmarks",
+    {
+      preHandler,
+      schema: {
+        params: readableCollectionParamsSchema,
+        querystring: searchBookmarksSchema,
+      },
+    },
+    (req) => service.searchBookmarks(req.params.id, req.query)
+  );
+
+  server.patch(
+    "/bookmarks/:id",
+    { preHandler, schema: { params: idParamsSchema, body: editBookmarkSchema } },
+    (req) => service.editBookmark(req.params.id, req.body)
   );
 };
