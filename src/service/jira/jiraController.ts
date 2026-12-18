@@ -1,6 +1,7 @@
-import JiraApi from "jira-client";
+import { JsonResponse, IssueObject } from "./jiraClient";
 import { FastifyReply, FastifyRequest } from "fastify";
 import {
+  JiraEditIssueRequest,
   JiraGetIssue,
   JiraLastSprintForRapidViewRequest,
   JiraLoopDaysRequest,
@@ -11,6 +12,7 @@ import {
   JiraTaskRequest,
   JiraWorklogByTimeRequest,
   JiraWorklogPreConfiguredRequest,
+  JiraDeployCalendarQuery,
 } from "./jiraSchema";
 import {
   addJiraWorklog,
@@ -23,16 +25,64 @@ import {
   getSprint,
   getOrgTaskCurrentSprint,
   searchJira,
+  searchJiraAll,
   parseJiraSprintData,
   formatItemsForGoogleSlides,
   getJiraIssue,
+  editIssue,
+  FEATURE_TEAM_FIELD,
 } from "./jiraService";
+import { renderTemplate } from "./jiraTemplates";
+import { detectTntProject, TNT_PROJECTS } from "./tntProjects";
+import {
+  buildDeployCalendar,
+  DEPLOY_CALENDAR_FIELDS,
+  DEPLOY_DATE_FIELD,
+  deployCalendarJql,
+} from "./deployCalendar";
+import {
+  Fields,
+  Issue,
+  JiraWorklogListResponse,
+} from "./models/jiraSchemaQueryWorklog";
+
+// Types for enhanced issue data
+interface EnhancedIssue {
+  key: string;
+  summary: string;
+  status: string;
+  type: string;
+  epic: string | undefined;
+  extra: boolean;
+  components: string[];
+  labels: string[];
+  description?: unknown; // ADF document (Jira REST v3)
+  assigneeName?: string;
+  deployDate?: string; // TR Deploy issues: planned / actual deploy time (ISO)
+}
+
+interface PresentationDeploy {
+  key: string;
+  summary: string;
+  status: string;
+  deployDate: string | null;
+  assigneeName: string | null;
+}
+
+interface GroupedByEpic {
+  [epicName: string]: {
+    [projectName: string]: {
+      [issueType: string]: EnhancedIssue[];
+    };
+  };
+}
+
 export const logJiraTime = async (
   req: FastifyRequest<{
     Body: JiraTaskRequest;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   try {
     const { comment, date, jiraTaskId, timeSpent } = req.body;
     const jiraResp = await addJiraWorklog({
@@ -51,8 +101,8 @@ export const logJiraLoopDays = async (
   req: FastifyRequest<{
     Body: JiraLoopDaysRequest;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   try {
     const { comment, startDate, endDate, boardId } = req.body;
     const jiraResp = await loopDays({
@@ -71,8 +121,8 @@ export const searchJiraQuery = async (
   req: FastifyRequest<{
     Body: JiraSearchParams;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   try {
     const { query, params } = req.body;
     const jiraResp = await searchJira(query, params);
@@ -88,8 +138,8 @@ export const getIssueFromJira = async (
     Params: { id: string };
     Body: JiraGetIssue;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   try {
     const {
       body: { fields },
@@ -107,8 +157,8 @@ export const searchJiraWorklogByTime = async (
   req: FastifyRequest<{
     Body: JiraWorklogByTimeRequest;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   try {
     const { user, type, prevStart, prevEnd } = req.body;
     const jiraResp = await getJiraWorklogByTime({
@@ -127,8 +177,8 @@ export const searchJiraQueryPreConfigured = async (
   req: FastifyRequest<{
     Querystring: JiraWorklogPreConfiguredRequest;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   try {
     const { user, type } = req.query;
 
@@ -147,11 +197,14 @@ export const searchJiraQueryPreConfigured = async (
 };
 
 export const getJiraBoardData = async (
-  req: FastifyRequest,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  req: FastifyRequest<{
+    Params: { id: string };
+  }>,
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   try {
-    const jiraResp = await getJiraBoard("972");
+    const { id } = req.params;
+    const jiraResp = await getJiraBoard(id);
     return reply.code(200).send(jiraResp);
   } catch (e) {
     return reply.code(500).send(e);
@@ -161,8 +214,8 @@ export const getLastSprintForRapidViewData = async (
   req: FastifyRequest<{
     Body: JiraLastSprintForRapidViewRequest;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   const { boardId } = req.body;
   try {
     const jiraResp = await getLastSprintForRapidView(boardId.toString());
@@ -176,8 +229,8 @@ export const getJiraSprint = async (
   req: FastifyRequest<{
     Body: JiraSprintRequest;
   }>,
-  reply: FastifyReply
-): Promise<JiraApi.JsonResponse | undefined> => {
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
   const { sprintId } = req.body;
   try {
     const jiraResp = await getSprint(sprintId.toString());
@@ -191,17 +244,17 @@ export const getJiraSprintIssues = async (
   req: FastifyRequest<{
     Body: JiraSprintIssuesRequest;
   }>,
-  reply: FastifyReply
+  reply: FastifyReply,
 ): Promise<JiraSprintIssuesResponse | undefined> => {
   const { boardId, sprintId } = req.body;
   try {
     const jiraResp = await getSprintIssues(
       boardId.toString(),
-      sprintId.toString()
+      sprintId.toString(),
     );
     const formattedData = parseJiraSprintData(jiraResp);
     formatItemsForGoogleSlides(formattedData.issuesByType[0].issues);
-    return reply.code(200).send(jiraResp);
+    return reply.code(200).send(formattedData);
   } catch (e) {
     return reply.code(500).send(e);
   }
@@ -211,7 +264,7 @@ export const getJiraOrgTaskCurrentSprint = async (
   req: FastifyRequest<{
     Body: JiraLastSprintForRapidViewRequest;
   }>,
-  reply: FastifyReply
+  reply: FastifyReply,
 ): Promise<string | null> => {
   const { boardId } = req.body;
   try {
@@ -219,5 +272,597 @@ export const getJiraOrgTaskCurrentSprint = async (
     return reply.code(200).send(jiraResp);
   } catch (e) {
     return reply.code(500).send(e);
+  }
+};
+
+export const editJiraIssue = async (
+  req: FastifyRequest<{
+    Body: JiraEditIssueRequest;
+  }>,
+  reply: FastifyReply,
+): Promise<JsonResponse | undefined> => {
+  try {
+    const { issueId, fields } = req.body;
+    const jiraResp = await editIssue(issueId, fields);
+    return reply.code(200).send(jiraResp);
+  } catch (e) {
+    return reply.code(500).send(e);
+  }
+};
+
+export const copyComponentsToLabels = async (
+  req: FastifyRequest<{
+    Params: { id: string };
+  }>,
+  reply: FastifyReply,
+): Promise<JsonResponse> => {
+  try {
+    const { id } = req.params;
+    const issue = await getJiraIssue(id, ["components", "labels"]);
+    const componentsNames = issue.fields.components.map((c) => c.name);
+    return await editIssue(id, {
+      labels: [...issue.fields.labels, ...componentsNames],
+    });
+  } catch (e) {
+    return reply.code(500).send(e);
+  }
+};
+
+const copyComponentsToLabelsForIssues = async (sprintId: string) => {
+  const data = {
+    query: `Sprint = ${sprintId} and issuetype != Sub-task`,
+    params: {
+      fields: [
+        "summary",
+        "description",
+        "worklog",
+        "status",
+        "customfield_11902",
+        "issuetype",
+        "customfield_13200",
+        "components",
+        "labels",
+        "parent",
+      ],
+    },
+  };
+  const response = (await searchJira(
+    data.query,
+    data.params,
+  )) as JiraWorklogListResponse;
+
+  const results = await Promise.all(
+    response.issues.map(async (issue: Issue) => {
+      try {
+        const componentsNames = issue.fields.components.map((c) => c.name);
+        const labels = issue.fields.labels;
+
+        if (componentsNames.length > 0) {
+          const updatedLabels = [...labels, ...componentsNames];
+          const result = await editIssue(issue.id, { labels: updatedLabels });
+          return { id: issue.key, success: true, result };
+        }
+        return {
+          id: issue.key,
+          success: true,
+          message: "No components to copy",
+        };
+      } catch (error) {
+        return {
+          id: issue.key,
+          success: false,
+          error: (error as Error).message,
+        };
+      }
+    }),
+  );
+
+  return results;
+};
+
+export const copyComponentsToLabelsForSprintIssues = async (
+  req: FastifyRequest<{
+    Params: { id: string };
+  }>,
+  reply: FastifyReply,
+): Promise<JsonResponse> => {
+  try {
+    const { id } = req.params;
+    const results = await copyComponentsToLabelsForIssues(id);
+    return reply.code(200).send({ results });
+  } catch (e) {
+    return reply.code(500).send(e);
+  }
+};
+
+export const copyComponentsToLabelsForCurrentSprint = async (
+  req: FastifyRequest,
+  reply: FastifyReply,
+): Promise<JsonResponse> => {
+  try {
+    // Pobierz obecny sprint dla boardId 2493
+    const currentSprint = await getLastSprintForRapidView("2493");
+    const sprintId = currentSprint.id;
+
+    const results = await copyComponentsToLabelsForIssues(sprintId.toString());
+
+    return reply.code(200).send({
+      sprintId,
+      sprintName: currentSprint.name,
+      results,
+    });
+  } catch (e) {
+    return reply.code(500).send(e);
+  }
+};
+
+const generateHTMLFromGroupedIssues = (
+  grouped: Record<string, Record<string, string[]>>,
+  sprintInfo?: { id: string; name: string },
+) => {
+  const projects = Object.entries(grouped)
+    .filter(([, issueTypes]) => Object.keys(issueTypes).length > 0)
+    .map(([name, issueTypes]) => ({
+      name,
+      issueTypes: Object.entries(issueTypes).map(([typeName, issues]) => ({
+        name: typeName,
+        issues: issues.map((issue) => {
+          const match = issue.match(/\[(.*?)\|\s*(.*?)\]\[(.*?)\]\s*-\s*(.*)/);
+          if (!match) return { raw: issue };
+          const [, key, url, status, summary] = match;
+          return { key, url, status, summary };
+        }),
+      })),
+    }));
+
+  return renderTemplate("groupedIssues", {
+    sprintInfo,
+    projects,
+    generatedAt: new Date().toLocaleString(),
+  });
+};
+
+const formatStatus = (status: string): string => {
+  if (status === "Ready for Deployment") return "RFD";
+  if (status === "W toku") return "In progress";
+  return status;
+};
+
+const isCompletedStatus = (status: string): boolean => {
+  const completedStatuses = ["Closed", "Ready for Deployment", "Done"];
+  return completedStatuses.some((s) => status.toLowerCase() === s.toLowerCase());
+};
+
+const generateHTMLFromGroupedIssuesByEpic = (
+  groupedByEpic: GroupedByEpic,
+  sprintInfo?: { id: string; name: string },
+) => {
+  const epics = Object.entries(groupedByEpic).map(([name, projects]) => ({
+    name,
+    projects: Object.entries(projects)
+      .filter(([, issueTypes]) => Object.keys(issueTypes).length > 0)
+      .map(([projectName, issueTypes]) => ({
+        name: projectName,
+        issueTypes: Object.entries(issueTypes).map(([typeName, issues]) => ({
+          name: typeName,
+          issues: issues.map((issue) => ({
+            ...issue,
+            formattedStatus: formatStatus(issue.status),
+            statusClass: isCompletedStatus(issue.status)
+              ? "status status-completed"
+              : "status status-in-progress",
+          })),
+        })),
+      })),
+  }));
+
+  return renderTemplate("groupedIssuesByEpic", {
+    sprintInfo,
+    epics,
+    jiraHost: process.env.JIRA_HOST,
+    generatedAt: new Date().toLocaleString(),
+  });
+};
+
+export const getGroupedSprintIssues = async (
+  req: FastifyRequest,
+  reply: FastifyReply,
+): Promise<any> => {
+  try {
+    const jiraResp = await getLastSprintForRapidView("2493");
+    const sprintId = jiraResp.id;
+    const query = `Sprint = ${sprintId} and issuetype != Sub-task`;
+    const params = {
+      fields: [
+        "summary",
+        "description",
+        "worklog",
+        "status",
+        "customfield_11902",
+        "issuetype",
+        "customfield_13200",
+        "components",
+        "labels",
+        "parent",
+        "customfield_10018",
+      ],
+    };
+
+    const response = await searchJira(query, params);
+    const issues = response.issues;
+
+    // Group issues by project and then by issue type
+    const grouped: Record<string, Record<string, string[]>> = {};
+    for (const project of TNT_PROJECTS) {
+      grouped[project.label] = {};
+    }
+    grouped["Other"] = {};
+
+    for (const issue of issues) {
+      const summary = issue.fields.summary || "";
+      const issueType = issue.fields.issuetype?.name || "Unknown";
+      const issueStatus = issue.fields.status?.name || "Unknown";
+      const line = `[${issue.key}| https://${process.env.JIRA_HOST}/browse/${issue.key}][${issueStatus}] - ${summary}`;
+
+      const projectName =
+        detectTntProject({
+          summary,
+          components: (issue.fields.components || []).map((c: any) => c.name),
+          labels: issue.fields.labels || [],
+        })?.label ?? "Other";
+
+      if (!grouped[projectName][issueType]) {
+        grouped[projectName][issueType] = [];
+      }
+      grouped[projectName][issueType].push(line);
+    }
+
+    // Format output
+    const output: string[] = [];
+    for (const project of TNT_PROJECTS) {
+      if (Object.keys(grouped[project.label]).length) {
+        output.push(`# ${project.label}`);
+        for (const [issueType, lines] of Object.entries(
+          grouped[project.label],
+        )) {
+          output.push(`## ${issueType}`);
+          output.push(...lines);
+          output.push("");
+        }
+      }
+    }
+    if (Object.keys(grouped["Other"]).length) {
+      output.push(`# Other`);
+      for (const [issueType, lines] of Object.entries(grouped["Other"])) {
+        output.push(`## ${issueType}`);
+        output.push(...lines);
+        output.push("");
+      }
+    }
+
+    return reply.code(200).send(grouped);
+  } catch (e) {
+    return reply.code(500).send(e);
+  }
+};
+
+const DEFAULT_BOARD_ID = "2493";
+const ENHANCED_ISSUE_FIELDS = [
+  "summary",
+  "description",
+  "status",
+  "issuetype",
+  "components",
+  "labels",
+  "parent",
+  "customfield_10018", // Epic link field
+  "assignee",
+  DEPLOY_DATE_FIELD,
+];
+
+// Current sprint of a board: sprint report (type/status/epic/extra) merged with
+// search fields (description, assignee, components, labels).
+export const buildEnhancedSprintIssues = async (boardId = DEFAULT_BOARD_ID) => {
+  const lastSprint = await getLastSprintForRapidView(boardId);
+  const sprintId = lastSprint.id;
+
+  const sprintReport = await getSprintIssues(boardId, sprintId.toString());
+  const formattedData = parseJiraSprintData(sprintReport);
+
+  const searchIssues = await searchJiraAll(
+    `Sprint = ${sprintId} and issuetype != Sub-task`,
+    ENHANCED_ISSUE_FIELDS,
+  );
+  const issuesMap = new Map<string, IssueObject>(
+    searchIssues.map((issue) => [issue.key, issue]),
+  );
+
+  const issues: EnhancedIssue[] = [];
+  formattedData.issuesByType.forEach((typeGroup) => {
+    typeGroup.issues.forEach((issue) => {
+      const searchFields = issuesMap.get(issue.key)?.fields;
+      if (searchFields) {
+        const assignee = searchFields.assignee;
+        issues.push({
+          key: issue.key,
+          summary: issue.summary || searchFields.summary || "",
+          status: searchFields.status?.name || issue.status,
+          type: searchFields.issuetype?.name || issue.type,
+          epic: issue.epic || searchFields.parent?.fields?.summary,
+          extra: issue.extra,
+          components: (searchFields.components || []).map((c: any) => c.name),
+          labels: searchFields.labels || [],
+          description: searchFields.description || undefined,
+          assigneeName: assignee?.displayName || assignee?.name || undefined,
+          deployDate: searchFields[DEPLOY_DATE_FIELD] || undefined,
+        });
+      } else {
+        // issue not returned by search (e.g. no permission) - sprint report data only
+        issues.push({
+          key: issue.key,
+          summary: issue.summary,
+          status: issue.status,
+          type: issue.type,
+          epic: issue.epic,
+          extra: issue.extra,
+          components: [],
+          labels: [],
+          description: undefined,
+          assigneeName: undefined,
+        });
+      }
+    });
+  });
+
+  return { lastSprint, sprint: sprintReport.sprint, issues };
+};
+
+// TNT deploys (TR project) with a deploy date in the last `days` days or later; the generator keeps the
+// ones within the sprint. Deploy issues added to the sprint are merged in even without the TNT feature team.
+const PRESENTATION_DEPLOYS_DAYS = 31;
+const searchTntDeploys = () =>
+  searchJiraAll(
+    `project = "TR" AND issuetype = "Deploy" AND "Feature Team" = ${TNT_TEAM} AND cf[11590] >= startOfDay("-${PRESENTATION_DEPLOYS_DAYS}d") ORDER BY cf[11590] ASC`,
+    ["summary", "status", "assignee", DEPLOY_DATE_FIELD],
+  );
+
+const mergeDeploys = (
+  searched: IssueObject[],
+  sprintIssues: EnhancedIssue[],
+): PresentationDeploy[] => {
+  const deploys = new Map<string, PresentationDeploy>();
+  for (const issue of searched) {
+    deploys.set(issue.key, {
+      key: issue.key,
+      summary: issue.fields.summary,
+      status: issue.fields.status?.name ?? "",
+      deployDate: issue.fields[DEPLOY_DATE_FIELD] ?? null,
+      assigneeName: issue.fields.assignee?.displayName ?? null,
+    });
+  }
+  for (const issue of sprintIssues) {
+    if (issue.type !== "Deploy" || deploys.has(issue.key)) continue;
+    deploys.set(issue.key, {
+      key: issue.key,
+      summary: issue.summary,
+      status: issue.status,
+      deployDate: issue.deployDate ?? null,
+      assigneeName: issue.assigneeName ?? null,
+    });
+  }
+  return [...deploys.values()];
+};
+
+export const getSprintPresentationData = async (
+  req: FastifyRequest<{ Querystring: { boardId?: string } }>,
+  reply: FastifyReply,
+): Promise<any> => {
+  try {
+    const [{ sprint, issues }, epics, deploys] = await Promise.all([
+      buildEnhancedSprintIssues(req.query?.boardId || DEFAULT_BOARD_ID),
+      searchTntEpics(),
+      searchTntDeploys(),
+    ]);
+    return reply.code(200).send({
+      sprint: {
+        id: sprint.id,
+        name: sprint.name,
+        goal: sprint.goal,
+        startDate: sprint.startDate,
+        endDate: sprint.endDate,
+      },
+      // projects of the "Realizowane projekty" slide, in priority order; issue.project = matched label
+      projects: TNT_PROJECTS.map(({ label, short }) => ({ label, short })),
+      issues: issues.map((issue) => ({ ...issue, project: detectTntProject(issue)?.label ?? null })),
+      epics: epics.map((epic) => ({
+        key: epic.key,
+        name: epic.fields.summary,
+        status: epic.fields.status?.name,
+        lead: epic.fields.assignee?.displayName ?? null,
+      })),
+      deploys: mergeDeploys(deploys, issues),
+    });
+  } catch (e) {
+    console.error("getSprintPresentationData failed:", e);
+    return reply.code(500).send(e);
+  }
+};
+
+export const getGroupedSprintIssuesHTML = async (
+  req: FastifyRequest,
+  reply: FastifyReply,
+): Promise<any> => {
+  try {
+    const { lastSprint: jiraResp, issues: enhancedIssues } =
+      await buildEnhancedSprintIssues();
+    const sprintId = jiraResp.id;
+
+    // Group by Epic -> Project -> Issue Type
+    const groupedByEpic: GroupedByEpic = {};
+
+    for (const issue of enhancedIssues) {
+      const epicName = issue.epic || "No Epic";
+
+      const projectName = detectTntProject(issue)?.label ?? "Other";
+
+      // Initialize nested structure
+      if (!groupedByEpic[epicName]) {
+        groupedByEpic[epicName] = {};
+      }
+      if (!groupedByEpic[epicName][projectName]) {
+        groupedByEpic[epicName][projectName] = {};
+      }
+      if (!groupedByEpic[epicName][projectName][issue.type]) {
+        groupedByEpic[epicName][projectName][issue.type] = [];
+      }
+
+      groupedByEpic[epicName][projectName][issue.type].push(issue);
+    }
+
+    const html = generateHTMLFromGroupedIssuesByEpic(groupedByEpic, {
+      id: sprintId.toString(),
+      name: jiraResp.name,
+    });
+
+    return reply
+      .code(200)
+      .header("Content-Type", "text/html; charset=utf-8")
+      .send(html);
+  } catch (e) {
+    console.error("getGroupedSprintIssuesHTML failed:", e);
+    return reply.code(500).send(e);
+  }
+};
+
+const TNT_TEAM = "TNT";
+const JQL_CHUNK_SIZE = 50;
+const EXCLUDED_STATUSES = ["Closed", "Rejected", "Freezed"];
+const STATUS_FILTER_JQL = `status NOT IN (${EXCLUDED_STATUSES.map((s) => `"${s}"`).join(", ")})`;
+
+interface JiraBlocker {
+  key: string;
+  summary: string;
+  status: string;
+}
+
+const toTntIssue = (issue: IssueObject) => ({
+  key: issue.key,
+  summary: issue.fields.summary,
+  status: issue.fields.status?.name,
+  type: issue.fields.issuetype?.name,
+  assignee: issue.fields.assignee?.displayName ?? null,
+  featureTeam: issue.fields[FEATURE_TEAM_FIELD]?.value ?? null,
+  blockedBy: ((issue.fields.issuelinks ?? []) as any[])
+    .filter(
+      (l: any) => l.inwardIssue && /blocked by/i.test(l.type?.inward ?? ""),
+    )
+    .map((l: any): JiraBlocker => ({
+      key: l.inwardIssue.key as string,
+      summary: l.inwardIssue.fields?.summary as string,
+      status: l.inwardIssue.fields?.status?.name as string,
+    })),
+});
+
+// Open TNT epics (owned or participating), in Jira status order.
+const searchTntEpics = () =>
+  searchJiraAll(
+    `issuetype = Epic AND ("Feature Team" = ${TNT_TEAM} OR "Participating Teams" = ${TNT_TEAM}) AND ${STATUS_FILTER_JQL} ORDER BY status ASC, created DESC`,
+    ["summary", "status", "assignee", FEATURE_TEAM_FIELD],
+  );
+
+export const getTntEpics = async (
+  req: FastifyRequest<{ Querystring: { format?: string } }>,
+  reply: FastifyReply,
+): Promise<any> => {
+  try {
+    const epics = await searchTntEpics();
+
+    const tasksByEpic: Record<string, ReturnType<typeof toTntIssue>[]> = {};
+    const closedCountByEpic: Record<string, number> = {};
+    for (let i = 0; i < epics.length; i += JQL_CHUNK_SIZE) {
+      const keys = epics
+        .slice(i, i + JQL_CHUNK_SIZE)
+        .map((e) => e.key)
+        .join(",");
+      const tasks = await searchJiraAll(
+        `parent in (${keys}) AND "Feature Team" = ${TNT_TEAM} AND status != Cancelled`,
+        ["summary", "status", "assignee", "issuetype", "parent", "issuelinks", FEATURE_TEAM_FIELD],
+      );
+      for (const task of tasks) {
+        const parentKey = task.fields.parent?.key;
+        if (!parentKey) continue;
+        if (EXCLUDED_STATUSES.includes(task.fields.status?.name)) {
+          closedCountByEpic[parentKey] = (closedCountByEpic[parentKey] ?? 0) + 1;
+          continue;
+        }
+        (tasksByEpic[parentKey] ??= []).push(toTntIssue(task));
+      }
+    }
+
+    const result = epics.map((epic) => ({
+      ...toTntIssue(epic),
+      tasks: tasksByEpic[epic.key] ?? [],
+      closedTasksCount: closedCountByEpic[epic.key] ?? 0,
+    }));
+    if (req.query?.format === "html") {
+      return reply
+        .code(200)
+        .header("Content-Type", "text/html; charset=utf-8")
+        .send(
+          renderTemplate("tntEpics", {
+            total: result.length,
+            epics: result,
+            jiraHost: process.env.JIRA_HOST,
+            closedStatuses: EXCLUDED_STATUSES.join(", "),
+          }),
+        );
+    }
+    return reply.code(200).send({ total: result.length, epics: result });
+  } catch (e) {
+    return reply.code(500).send(e instanceof Error ? { message: e.message } : e);
+  }
+};
+
+const DEPLOY_CACHE_TTL_MS = 20_000;
+const deployIssuesCache = new Map<
+  number,
+  { expiresAt: number; issues: Promise<IssueObject[]> }
+>();
+
+// Concurrent requests share one in-flight Jira call; failures are not cached.
+const getDeployIssuesCached = (days: number) => {
+  const cached = deployIssuesCache.get(days);
+  if (cached && cached.expiresAt > Date.now()) return cached.issues;
+  const issues = searchJiraAll(deployCalendarJql(days), DEPLOY_CALENDAR_FIELDS);
+  deployIssuesCache.set(days, { expiresAt: Date.now() + DEPLOY_CACHE_TTL_MS, issues });
+  issues.catch(() => deployIssuesCache.delete(days));
+  return issues;
+};
+
+export const getDeployCalendar = async (
+  req: FastifyRequest<{ Querystring: JiraDeployCalendarQuery }>,
+  reply: FastifyReply,
+): Promise<any> => {
+  try {
+    const { days, format } = req.query;
+    const issues = await getDeployIssuesCached(days);
+    const calendar = buildDeployCalendar(issues, days);
+    if (format === "html") {
+      return reply
+        .code(200)
+        .header("Content-Type", "text/html; charset=utf-8")
+        .send(
+          renderTemplate("deployCalendar", {
+            ...calendar,
+            daysRequested: days,
+            jiraHost: process.env.JIRA_HOST,
+            generatedAt: new Date().toLocaleString("pl-PL", { timeZone: calendar.timezone }),
+          }),
+        );
+    }
+    const { rows, ...json } = calendar;
+    return reply.code(200).send(json);
+  } catch (e) {
+    return reply.code(500).send(e instanceof Error ? { message: e.message } : e);
   }
 };

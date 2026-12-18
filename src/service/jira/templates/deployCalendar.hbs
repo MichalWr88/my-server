@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kalendarz wdrożeń</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1f2328; --muted: #656d76; --border: #d8dee4; --head: #f0f2f5;
+    --free: #e6f4ea; --free-text: #1a7f37;
+    --pending: #fff4d6; --pending-border: #d4a72c; --pending-text: #7d5a00;
+    --reserved: #ffe2e0; --reserved-border: #cf222e; --reserved-text: #a40e26;
+    --past: #eef0f2;
+    --freeze: #e8ecf3; --freeze-stripe: #d5dce8; --freeze-text: #3b5b8c;
+    --tip-bg: #1f2328; --tip-text: #f6f8fa;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --card: #161b22; --text: #e6edf3; --muted: #8d96a0; --border: #30363d; --head: #1c2128;
+      --free: #12261e; --free-text: #3fb950;
+      --pending: #2e2510; --pending-border: #d29922; --pending-text: #e3b341;
+      --reserved: #3a1418; --reserved-border: #f85149; --reserved-text: #ff7b72;
+      --past: #1c2128;
+      --freeze: #18202c; --freeze-stripe: #222d3d; --freeze-text: #79a6e8;
+      --tip-bg: #f6f8fa; --tip-text: #1f2328;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: var(--bg); color: var(--text); }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 20px; }
+  .kpis { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; min-width: 180px; }
+  .kpi .v { font-size: 22px; font-weight: 600; }
+  .kpi .l { font-size: 13px; color: var(--muted); }
+  .kpi.best { border-color: var(--free-text); background: var(--free); }
+  .kpi.best .v { color: var(--free-text); font-size: 18px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+  .legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; border: 1px solid var(--border); }
+  .legend .lf::before { background: var(--free); }
+  .legend .lp::before { background: var(--pending); border-color: var(--pending-border); }
+  .legend .lr::before { background: var(--reserved); border-color: var(--reserved-border); }
+  .legend .lz::before { background: repeating-linear-gradient(45deg, var(--freeze), var(--freeze) 3px, var(--freeze-stripe) 3px, var(--freeze-stripe) 6px); }
+  .legend .lx::before { background: var(--past); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--head); font-weight: 600; }
+  .summary td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--free); color: var(--free-text); font-weight: 600; margin: 1px 4px 1px 0; white-space: nowrap; }
+  .chip small { font-weight: 400; color: var(--muted); }
+  .freeze-tag { color: var(--freeze-text); font-weight: 600; }
+  .cal-wrap { overflow-x: auto; }
+  .cal { table-layout: fixed; min-width: 900px; }
+  .cal th.time, .cal td.time { width: 64px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; background: var(--head); }
+  .cal thead th { position: sticky; top: 0; z-index: 1; text-align: center; }
+  .cal thead th.today { box-shadow: inset 0 -3px 0 #0969da; }
+  .cal thead th.freeze { color: var(--freeze-text); }
+  .cal thead th .cnt { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .cal td { height: 32px; padding: 3px; }
+  .cal td.free { background: var(--free); }
+  .cal td.pending { background: var(--pending); }
+  .cal td.reserved { background: var(--reserved); }
+  .cal td.freeze { background: repeating-linear-gradient(45deg, var(--freeze), var(--freeze) 6px, var(--freeze-stripe) 6px, var(--freeze-stripe) 12px); }
+  .cal td.past { background: var(--past); opacity: .55; }
+  .cal td.hour { border-top: 2px solid #b6bec8; }
+  .slot { display: flex; gap: 3px; }
+  .dep { flex: 1 1 0; min-width: 0; display: block; border-radius: 4px; padding: 3px 5px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; border-left: 3px solid; background: rgba(255,255,255,.75); cursor: pointer; }
+  .dep:hover, .dep:focus-visible { outline: 2px solid currentColor; outline-offset: -1px; }
+  .dep.acc { border-color: var(--reserved-border); color: var(--reserved-text); }
+  .dep.pen { border-color: var(--pending-border); color: var(--pending-text); }
+  .dep b { font-weight: 600; }
+  .dep.cont { font-style: italic; opacity: .8; border-left-style: dotted; }
+  .dep.ours { font-weight: 700; background: #ddf4ff; box-shadow: inset 0 0 0 2px #0969da; border-left-width: 5px; }
+  .dep.ours::before { content: "★ "; color: #0969da; }
+  @media (prefers-color-scheme: dark) { .dep.ours { background: #0c2d6b; box-shadow: inset 0 0 0 2px #4493f8; } .dep.ours::before { color: #4493f8; } }
+  .legend .lo::before { content: "★"; display: inline-block; width: auto; height: auto; border: 0; color: #0969da; font-weight: 700; }
+  .ours-row td:first-child a { font-weight: 700; }
+  @media (prefers-color-scheme: dark) { .dep { background: rgba(0,0,0,.3); } }
+  .muted { color: var(--muted); }
+  details summary { cursor: pointer; font-weight: 600; }
+  #tip { position: fixed; z-index: 10; max-width: 360px; padding: 8px 10px; border-radius: 8px; background: var(--tip-bg); color: var(--tip-text); font-size: 12px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,.25); pointer-events: none; display: none; }
+  #tip .t { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  #tip dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 0; }
+  #tip dt { opacity: .7; }
+  #tip dd { margin: 0; }
+</style>
+</head>
+<body>
+<h1>Kalendarz wdrożeń PROD</h1>
+<p class="sub">Najbliższe {{daysRequested}} dni (dni robocze, piątek = code freeze) · okno {{range}} · sloty po {{slotMinutes}} min · strefa {{timezone}} · wygenerowano {{generatedAt}}</p>
+
+<div class="kpis">
+  {{#if bestWindow}}
+  <div class="kpi best">
+    <div class="v">{{bestWindow.dayLabel}}, {{bestWindow.label}}</div>
+    <div class="l">Najwięcej miejsca na wdrożenie ({{bestWindow.freeSlots}} wolne sloty, {{bestWindow.pendingCount}} niezaakceptowanych)</div>
+  </div>
+  {{/if}}
+  <div class="kpi"><div class="v" style="color:var(--reserved-text)">{{acceptedTotal}}</div><div class="l">Zarezerwowane (Accepted [PROD])</div></div>
+  <div class="kpi"><div class="v" style="color:var(--pending-text)">{{pendingTotal}}</div><div class="l">Zaplanowane, jeszcze niezaakceptowane</div></div>
+  <div class="kpi"><div class="v">{{hidden.length}}</div><div class="l">Poza oknem {{range}} / weekend (ukryte)</div></div>
+</div>
+
+<div class="card summary">
+  <h2>Podsumowanie — gdzie jest najwięcej miejsca</h2>
+  <table>
+    <tr><th>Dzień</th><th>Zarezerwowane</th><th>Niezaakceptowane</th><th>Wolne sloty</th><th>Najlepsze godziny</th></tr>
+    {{#each days}}
+    <tr>
+      <td>{{label}}{{#if isToday}} <span class="muted">(dziś)</span>{{/if}}</td>
+      <td class="num">{{acceptedCount}}</td>
+      <td class="num">{{pendingCount}}</td>
+      <td class="num">{{#if freeze}}—{{else}}{{freeSlots}}{{/if}}</td>
+      <td>{{#if freeze}}<span class="freeze-tag">❄ Code freeze — nie wdrażamy przed weekendem</span>{{else}}{{#each bestHours}}<span class="chip">{{label}} <small>{{freeSlots}} wolne{{#if pendingCount}}, {{pendingCount}} niezaakc.{{/if}}</small></span>{{else}}<span class="muted">brak wolnych slotów</span>{{/each}}{{/if}}</td>
+    </tr>
+    {{/each}}
+  </table>
+  <p class="muted" style="margin:10px 0 0;font-size:12px">Slot jest wolny, dopóki nie ma w nim wdrożenia w statusie Accepted [PROD]. Ranking: najpierw liczba wolnych slotów w godzinie, potem najmniej zaakceptowanych, potem najmniej niezaakceptowanych wdrożeń. Piątki (code freeze) są pomijane.</p>
+</div>
+
+<div class="card">
+  <div class="legend">
+    <span class="lf">Wolny</span>
+    <span class="lp">Zaplanowane, MR niezaakceptowany</span>
+    <span class="lr">Zarezerwowany (Accepted [PROD])</span>
+    <span class="lz">Code freeze (piątek)</span>
+    <span class="lx">Minione</span>
+    <span class="lo">Nasz zespół (TNT)</span>
+  </div>
+  <div class="cal-wrap">
+  <table class="cal">
+    <thead>
+      <tr>
+        <th class="time">Godz.</th>
+        {{#each days}}<th class="{{#if isToday}}today{{/if}}{{#if freeze}} freeze{{/if}}">{{label}}<span class="cnt">{{#if freeze}}❄ code freeze · {{/if}}{{acceptedCount}} zarez. · {{pendingCount}} niezaakc.</span></th>{{/each}}
+      </tr>
+    </thead>
+    <tbody>
+      {{#each rows}}
+      <tr>
+        <td class="time{{#if isHour}} hour{{/if}}">{{label}}</td>
+        {{#each cells}}
+        <td class="{{#if freeze}}freeze{{else}}{{state}}{{/if}}{{#if past}} past{{/if}}{{#if isHour}} hour{{/if}}">
+          {{#if deploys.length}}<div class="slot">{{#each deploys}}<a class="dep {{#if accepted}}acc{{else}}pen{{/if}}{{#if ourTeam}} ours{{/if}}{{#if continued}} cont{{/if}}" href="https://{{@root.jiraHost}}/browse/{{key}}" target="_blank" rel="noopener" aria-label="{{key}} {{summary}}" data-key="{{key}}" data-summary="{{summary}}" data-status="{{status}}" data-team="{{featureTeam}}" data-assignee="{{assignee}}" data-time="{{time}}" data-duration="{{duration}}">{{#if continued}}↳ <b>{{key}}</b>{{else}}<b>{{key}}</b> {{summary}}{{/if}}</a>{{/each}}</div>{{/if}}
+        </td>
+        {{/each}}
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+{{#if hidden.length}}
+<div class="card">
+  <details>
+    <summary>Ukryte wdrożenia poza oknem {{range}} lub w weekend ({{hidden.length}})</summary>
+    <table style="margin-top:10px">
+      <tr><th>Key</th><th>Termin</th><th>Czas</th><th>Status</th><th>Feature Team</th><th>Summary</th></tr>
+      {{#each hidden}}
+      <tr{{#if ourTeam}} class="ours-row"{{/if}}><td>{{#if ourTeam}}★ {{/if}}<a href="https://{{@root.jiraHost}}/browse/{{key}}" target="_blank" rel="noopener">{{key}}</a></td><td>{{time}}</td><td>{{duration}}</td><td>{{status}}</td><td>{{#if featureTeam}}{{featureTeam}}{{else}}-{{/if}}</td><td>{{summary}}</td></tr>
+      {{/each}}
+    </table>
+  </details>
+</div>
+{{/if}}
+
+<div id="tip" role="tooltip"></div>
+<script>
+(function () {
+  var tip = document.getElementById("tip");
+  var rows = [["Feature Team", "team"], ["Status", "status"], ["Termin", "time"], ["Czas trwania", "duration"], ["Assignee", "assignee"]];
+  function show(el) {
+    tip.textContent = "";
+    var title = document.createElement("div");
+    title.className = "t";
+    title.textContent = el.dataset.key + " · " + el.dataset.summary;
+    var dl = document.createElement("dl");
+    rows.forEach(function (r) {
+      var dt = document.createElement("dt"); dt.textContent = r[0];
+      var dd = document.createElement("dd"); dd.textContent = el.dataset[r[1]] || "-";
+      dl.append(dt, dd);
+    });
+    tip.append(title, dl);
+    tip.style.display = "block";
+  }
+  function place(x, y) {
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    var left = x + 14, top = y + 14;
+    if (left + w > window.innerWidth - 8) left = x - w - 14;
+    if (top + h > window.innerHeight - 8) top = y - h - 14;
+    tip.style.left = Math.max(8, left) + "px";
+    tip.style.top = Math.max(8, top) + "px";
+  }
+  document.addEventListener("mouseover", function (e) {
+    var el = e.target.closest && e.target.closest(".dep");
+    if (el) { show(el); place(e.clientX, e.clientY); }
+  });
+  document.addEventListener("mousemove", function (e) {
+    if (tip.style.display === "block") place(e.clientX, e.clientY);
+  });
+  document.addEventListener("mouseout", function (e) {
+    var el = e.target.closest && e.target.closest(".dep");
+    if (el && !el.contains(e.relatedTarget)) tip.style.display = "none";
+  });
+  document.addEventListener("focusin", function (e) {
+    var el = e.target.closest && e.target.closest(".dep");
+    if (!el) return;
+    show(el);
+    var r = el.getBoundingClientRect();
+    place(r.left, r.bottom);
+  });
+  document.addEventListener("focusout", function () { tip.style.display = "none"; });
+})();
+</script>
+</body>
+</html>
