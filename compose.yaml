@@ -1,0 +1,42 @@
+services:
+  my-server:
+    build: .
+    image: my-server:latest
+    container_name: my-server
+    restart: unless-stopped
+    # tini as PID 1: forwards SIGTERM and reaps the cluster workers.
+    init: true
+    # Values come from the shell environment (GitHub Secrets/Variables in CI)
+    # or, locally, from the project's .env file. `:?` stops the deploy with an
+    # error when a variable is missing.
+    environment:
+      JIRA_HOST: ${JIRA_HOST:?}
+      JIRA_EMAIL: ${JIRA_EMAIL:?}
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      SALT_ROUNDS: ${SALT_ROUNDS:?}
+      DB_TYPE: ${DB_TYPE:?}
+      DB_HOST: ${DB_HOST:?}
+      DB_PORT: ${DB_PORT:?}
+      DB_USERNAME: ${DB_USERNAME:?}
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      DB_DATABASE: ${DB_DATABASE:?}
+      MIKRUS_KEY: ${MIKRUS_KEY:?}
+      MIKRUS_SRV: ${MIKRUS_SRV:?}
+      MIKRUS_HOST: ${MIKRUS_HOST:?}
+      N8N_HOST: ${N8N_HOST:?}
+      N8N_WEBHOOK_CALENDAR: ${N8N_WEBHOOK_CALENDAR:?}
+    ports:
+      - "8080:8080"
+    # Lets DB_HOST / N8N_HOST point at services on the Docker host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Replaces PM2's max_memory_restart (200M per process, 2 workers + primary).
+    mem_limit: 600m
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

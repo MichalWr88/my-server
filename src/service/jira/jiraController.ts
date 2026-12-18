@@ -1,4 +1,4 @@
-import JiraApi from "jira-client";
+import { JsonResponse, IssueObject } from "./jiraClient";
 import { FastifyReply, FastifyRequest } from "fastify";
 import {
   JiraEditIssueRequest,
@@ -82,7 +82,7 @@ export const logJiraTime = async (
     Body: JiraTaskRequest;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const { comment, date, jiraTaskId, timeSpent } = req.body;
     const jiraResp = await addJiraWorklog({
@@ -102,7 +102,7 @@ export const logJiraLoopDays = async (
     Body: JiraLoopDaysRequest;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const { comment, startDate, endDate, boardId } = req.body;
     const jiraResp = await loopDays({
@@ -122,7 +122,7 @@ export const searchJiraQuery = async (
     Body: JiraSearchParams;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const { query, params } = req.body;
     const jiraResp = await searchJira(query, params);
@@ -139,7 +139,7 @@ export const getIssueFromJira = async (
     Body: JiraGetIssue;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const {
       body: { fields },
@@ -158,7 +158,7 @@ export const searchJiraWorklogByTime = async (
     Body: JiraWorklogByTimeRequest;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const { user, type, prevStart, prevEnd } = req.body;
     const jiraResp = await getJiraWorklogByTime({
@@ -178,7 +178,7 @@ export const searchJiraQueryPreConfigured = async (
     Querystring: JiraWorklogPreConfiguredRequest;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const { user, type } = req.query;
 
@@ -201,7 +201,7 @@ export const getJiraBoardData = async (
     Params: { id: string };
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const { id } = req.params;
     const jiraResp = await getJiraBoard(id);
@@ -215,7 +215,7 @@ export const getLastSprintForRapidViewData = async (
     Body: JiraLastSprintForRapidViewRequest;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   const { boardId } = req.body;
   try {
     const jiraResp = await getLastSprintForRapidView(boardId.toString());
@@ -230,7 +230,7 @@ export const getJiraSprint = async (
     Body: JiraSprintRequest;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   const { sprintId } = req.body;
   try {
     const jiraResp = await getSprint(sprintId.toString());
@@ -280,7 +280,7 @@ export const editJiraIssue = async (
     Body: JiraEditIssueRequest;
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse | undefined> => {
+): Promise<JsonResponse | undefined> => {
   try {
     const { issueId, fields } = req.body;
     const jiraResp = await editIssue(issueId, fields);
@@ -295,7 +295,7 @@ export const copyComponentsToLabels = async (
     Params: { id: string };
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   try {
     const { id } = req.params;
     const issue = await getJiraIssue(id, ["components", "labels"]);
@@ -365,7 +365,7 @@ export const copyComponentsToLabelsForSprintIssues = async (
     Params: { id: string };
   }>,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   try {
     const { id } = req.params;
     const results = await copyComponentsToLabelsForIssues(id);
@@ -378,7 +378,7 @@ export const copyComponentsToLabelsForSprintIssues = async (
 export const copyComponentsToLabelsForCurrentSprint = async (
   req: FastifyRequest,
   reply: FastifyReply,
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   try {
     // Pobierz obecny sprint dla boardId 2493
     const currentSprint = await getLastSprintForRapidView("2493");
@@ -573,7 +573,7 @@ export const buildEnhancedSprintIssues = async (boardId = DEFAULT_BOARD_ID) => {
     `Sprint = ${sprintId} and issuetype != Sub-task`,
     ENHANCED_ISSUE_FIELDS,
   );
-  const issuesMap = new Map<string, JiraApi.IssueObject>(
+  const issuesMap = new Map<string, IssueObject>(
     searchIssues.map((issue) => [issue.key, issue]),
   );
 
@@ -627,7 +627,7 @@ const searchTntDeploys = () =>
   );
 
 const mergeDeploys = (
-  searched: JiraApi.IssueObject[],
+  searched: IssueObject[],
   sprintIssues: EnhancedIssue[],
 ): PresentationDeploy[] => {
   const deploys = new Map<string, PresentationDeploy>();
@@ -745,7 +745,7 @@ interface JiraBlocker {
   status: string;
 }
 
-const toTntIssue = (issue: JiraApi.IssueObject) => ({
+const toTntIssue = (issue: IssueObject) => ({
   key: issue.key,
   summary: issue.fields.summary,
   status: issue.fields.status?.name,
@@ -826,7 +826,7 @@ export const getTntEpics = async (
 const DEPLOY_CACHE_TTL_MS = 20_000;
 const deployIssuesCache = new Map<
   number,
-  { expiresAt: number; issues: Promise<JiraApi.IssueObject[]> }
+  { expiresAt: number; issues: Promise<IssueObject[]> }
 >();
 
 // Concurrent requests share one in-flight Jira call; failures are not cached.

@@ -10,9 +10,25 @@ export const startClusterServer = () => {
       cluster.fork();
     }
 
-    cluster.on("exit", (worker, code, signal) =>
-      console.log(`worker ${worker.process.pid} died`)
-    );
+    const startedAt = new Map<number, number>();
+    cluster.on("fork", (worker) => startedAt.set(worker.id, Date.now()));
+
+    // Replace crashed workers (PM2 used to do this). A worker that dies right
+    // after start points at a config error, so exit and let Docker's restart
+    // policy back off instead of forking in a tight loop.
+    cluster.on("exit", (worker, code, signal) => {
+      console.log(
+        `worker ${worker.process.pid} died (code ${code}, signal ${signal})`
+      );
+      if (worker.exitedAfterDisconnect) return;
+      const uptime = Date.now() - (startedAt.get(worker.id) ?? 0);
+      startedAt.delete(worker.id);
+      if (uptime < 5000) {
+        console.error("worker crashed during startup, exiting");
+        process.exit(1);
+      }
+      cluster.fork();
+    });
   } else {
     startFastifyServer();
   }

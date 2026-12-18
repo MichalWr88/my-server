@@ -1,4 +1,4 @@
-import JiraApi from "jira-client";
+import { IssueObject } from "./jiraClient";
 import { FEATURE_TEAM_FIELD } from "./jiraService";
 
 export const DEPLOY_DATE_FIELD = "customfield_11590";
@@ -139,7 +139,7 @@ const compareWindows = (a: HourWindow, b: HourWindow) =>
   a.label.localeCompare(b.label);
 
 export const buildDeployCalendar = (
-  issues: JiraApi.IssueObject[],
+  issues: IssueObject[],
   days: number,
   now: Date = new Date(),
 ) => {

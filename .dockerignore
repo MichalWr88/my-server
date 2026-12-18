@@ -1,0 +1,14 @@
+.git
+.github
+.vscode
+.idea
+.superpowers
+node_modules
+build
+tmp
+temp
+.env
+.env.*
+*.log
+Dockerfile
+compose.yaml

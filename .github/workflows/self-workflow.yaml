@@ -2,81 +2,65 @@
 name: self Workflow
 on:
   push:
+    branches:
+      - main
     paths:
-      - "./src/**.ts"
+      - "src/**"
+      - "scripts/**"
+      - "index.ts"
       - "package.json"
+      - "package-lock.json"
       - "tsconfig.json"
-      - "./.github/workflows/self-workflow.yaml"
+      - "Dockerfile"
+      - "compose.yaml"
+      - ".dockerignore"
+      - ".github/workflows/self-workflow.yaml"
   workflow_dispatch:
 
+concurrency:
+  group: deploy-my-server
+  cancel-in-progress: false
+
 jobs:
-  node:
+  deploy:
     runs-on: self-hosted
-    strategy:
-      fail-fast: true
+    # Secrets and variables live in the "production" GitHub environment.
+    environment: production
+    # Compose reads these from the environment; nothing is written to disk.
+    env:
+      JIRA_HOST: ${{ vars.JIRA_HOST }}
+      JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      SALT_ROUNDS: ${{ vars.SALT_ROUNDS }}
+      DB_TYPE: ${{ vars.DB_TYPE }}
+      DB_HOST: ${{ vars.DB_HOST }}
+      DB_PORT: ${{ vars.DB_PORT }}
+      DB_USERNAME: ${{ secrets.DB_USERNAME }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      DB_DATABASE: ${{ vars.DB_DATABASE }}
+      MIKRUS_KEY: ${{ secrets.MIKRUS_KEY }}
+      MIKRUS_SRV: ${{ vars.MIKRUS_SRV }}
+      MIKRUS_HOST: ${{ vars.MIKRUS_HOST }}
+      N8N_HOST: ${{ vars.N8N_HOST }}
+      N8N_WEBHOOK_CALENDAR: ${{ secrets.N8N_WEBHOOK_CALENDAR }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: |
-          echo JIRA_HOST=${{ secrets.JIRA_HOST }} >> .env
-          echo JIRA_EMAIL=${{ secrets.JIRA_EMAIL }} >> .env
-          echo JIRA_API_TOKEN=${{ secrets.JIRA_API_TOKEN }} >> .env
-          echo JWT_SECRET=${{ secrets.JWT_SECRET }} >> .env
-          echo SALT_ROUNDS=${{ secrets.SALT_ROUNDS }} >> .env
-          echo DB_TYPE=${{ secrets.DB_TYPE }} >> .env
-          echo DB_HOST=${{ secrets.DB_HOST }} >> .env
-          echo DB_PORT=${{ secrets.DB_PORT }} >> .env
-          echo DB_USERNAME=${{ secrets.DB_USERNAME }} >> .env
-          echo DB_PASSWORD=${{ secrets.DB_PASSWORD }} >> .env
-          echo DB_DATABASE=${{ secrets.DB_DATABASE }} >> .env
-          echo MIKRUS_KEY=${{ secrets.MIKRUS_KEY }} >> .env
-          echo MIKRUS_SRV=${{ secrets.MIKRUS_SRV }} >> .env
-          echo MIKRUS_HOST=${{ secrets.MIKRUS_HOST }} >> .env
-          echo N8N_HOST=${{ secrets.N8N_HOST }} >> .env
-          echo N8N_WEBHOOK_CALENDAR=${{ secrets.N8N_WEBHOOK_CALENDAR }} >> .env
 
-      - run: npm run build
-      - run: |
-          # The self-hosted PM2 daemon is a long-running process, started once
-          # under whatever Node was current at the time. `actions/setup-node`
-          # only puts Node 24 on PATH for steps in this job — it doesn't touch
-          # the already-running PM2 daemon, which keeps using its own (older)
-          # Node to spawn managed apps regardless. Load nvm's Node 24 install
-          # explicitly here, and if the daemon is still on an old Node, kill
-          # and restart it so it (and the apps it spawns) run on Node 24 too.
-          export NVM_DIR="$HOME/.nvm"
-          [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-          nvm install 24
-          nvm use 24
+      # Fail on a missing variable before anything running is touched.
+      - run: docker compose config -q
 
-          expected_node_version=$(node -v | sed 's/^v//')
-          daemon_node_version=$(pm2 jlist 2>/dev/null | node -e "
-            let raw = '';
-            process.stdin.on('data', d => raw += d);
-            process.stdin.on('end', () => {
-              try {
-                const apps = JSON.parse(raw);
-                const app = apps.find(a => a.name === 'my-server');
-                console.log((app && app.pm2_env && app.pm2_env.node_version) || '');
-              } catch {
-                console.log('');
-              }
-            });
-          ")
-          # If the running PM2 daemon spawned the app under a different (or no
-          # detectable) Node version, kill the whole daemon so it comes back
-          # up under the current (Node 24) interpreter. Safe: `pm2 start`
-          # right below re-creates everything regardless.
-          if [ "$daemon_node_version" != "$expected_node_version" ]; then
-            echo "PM2 daemon Node version ('$daemon_node_version') != expected ('$expected_node_version'), restarting daemon"
-            pm2 kill
+      # The runner builds the image itself (Node 26 LTS inside). `--pull`
+      # refreshes the base image so Node security patches land on every deploy.
+      - run: docker compose build --pull
+
+      - run: |
+          # One-time migration: stop the old PM2 app so it frees port 8080.
+          if command -v pm2 >/dev/null 2>&1; then
+            pm2 delete my-server 2>/dev/null || true
+            pm2 save --force 2>/dev/null || true
           fi
 
-          npm run pm2-start
-          pm2 save
-          # &
-          # sleep 20 &&
-          # curl http://localhost:8080
+      - run: docker compose up -d --remove-orphans
+
+      - run: docker image prune -f

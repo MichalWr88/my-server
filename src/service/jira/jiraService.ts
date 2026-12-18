@@ -1,4 +1,9 @@
-import JiraApi from "jira-client";
+import {
+  JiraClient,
+  JsonResponse,
+  IssueObject,
+  SearchQuery,
+} from "./jiraClient";
 import { isWorkday } from "../../utils";
 import {
   getCalendarEventsByDateRange,
@@ -35,13 +40,11 @@ if (
   );
 }
 
-const jira = new JiraApi({
-  protocol: "https",
+const jira = new JiraClient({
   host: process.env.JIRA_HOST,
   username: process.env.JIRA_EMAIL,
   password: process.env.JIRA_API_TOKEN,
   apiVersion: "2",
-  strictSSL: true,
 });
 
 const formatJiraDate = (date: Date): string => {
@@ -92,17 +95,17 @@ export const loopDays = async ({
 
 export const getJiraTask = async (
   jiraTaskId: string
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   return await jira.findIssue(jiraTaskId);
 };
 
 export const updateJiraIssue = async (
   jiraTaskId: string,
   data: any
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   return await jira.updateIssue(jiraTaskId, data);
 };
-export const getCurrentJiraUser = async (): Promise<JiraApi.JsonResponse> => {
+export const getCurrentJiraUser = async (): Promise<JsonResponse> => {
   return await jira.getCurrentUser();
 };
 export const getJiraIssue = async (
@@ -113,8 +116,8 @@ export const getJiraIssue = async (
 };
 export const searchJira = async (
   searchString: string,
-  searchQuery?: JiraApi.SearchQuery
-): Promise<JiraApi.IssueObject> => {
+  searchQuery?: SearchQuery
+): Promise<IssueObject> => {
   const { fields, maxResults, expand } = searchQuery ?? {
     fields: [
       "summary",
@@ -153,16 +156,16 @@ export const searchJira = async (
       `Jira search failed: ${response.status} ${await response.text()}`
     );
   }
-  return (await response.json()) as JiraApi.IssueObject;
+  return (await response.json()) as IssueObject;
 };
 export const searchJiraAll = async (
   jql: string,
   fields: string[],
-): Promise<JiraApi.IssueObject[]> => {
+): Promise<IssueObject[]> => {
   const authHeader = `Basic ${Buffer.from(
     `${process.env.JIRA_EMAIL}:${process.env.JIRA_API_TOKEN}`
   ).toString("base64")}`;
-  const issues: JiraApi.IssueObject[] = [];
+  const issues: IssueObject[] = [];
   let nextPageToken: string | undefined;
   do {
     const response = await fetch(
@@ -183,7 +186,7 @@ export const searchJiraAll = async (
       );
     }
     const page = (await response.json()) as {
-      issues: JiraApi.IssueObject[];
+      issues: IssueObject[];
       nextPageToken?: string;
     };
     issues.push(...page.issues);
@@ -194,19 +197,19 @@ export const searchJiraAll = async (
 
 export const getJiraSprint = async (
   sprintId: string
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   return await jira.getSprint(sprintId);
 };
 export const getJiraUsersInGroup = async (
   groupname: string,
   startAt?: number | undefined,
   maxResults?: number | undefined
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   return await jira.getUsersInGroup(groupname, startAt, maxResults);
 };
 export const getJiraBoard = async (
   boardId: string
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   // `jira.listSprints` hits the legacy, unofficial GreenHopper endpoint
   // (/rest/greenhopper/1.0/sprintquery/{id}), which doesn't reliably include
   // future sprints. `getAllSprints` uses the official Agile REST API
@@ -223,7 +226,7 @@ export const getLastSprintForRapidView = async (
 
 export const getSprint = async (
   sprintId: string
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   return await jira.getSprint(sprintId);
 };
 
@@ -250,7 +253,7 @@ export const getOrgTaskCurrentSprint = async (
 export const getJiraUsersIssues = async (
   username: string,
   open: boolean
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   const openJql = open
     ? " AND status in (Open, 'In Progress', Reopened)"
     : "";
@@ -261,14 +264,14 @@ export const getJiraUsersIssues = async (
 };
 export const getJiraUpdateIssue = async (
   issueId: string,
-  issueUpdate: JiraApi.IssueObject,
-  query?: JiraApi.Query | undefined
-): Promise<JiraApi.JsonResponse> => {
+  issueUpdate: IssueObject,
+  query?: Record<string, string | number | boolean | undefined>
+): Promise<JsonResponse> => {
   return await jira.updateIssue(issueId, issueUpdate, query);
 };
 export const addJiraWorklog = async (
   jiraTask: JiraTaskRequest
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   const { comment, date, jiraTaskId, timeSpent } = jiraTask;
   const jiraLogDate = new Date(date);
   jiraLogDate.setHours(9, 40, 0, 0);
@@ -281,7 +284,7 @@ export const addJiraWorklog = async (
 };
 export const getJiraWorklogs = async (
   jiraTaskId: string
-): Promise<JiraApi.JsonResponse> => {
+): Promise<JsonResponse> => {
   return await jira.getIssueWorklogs(jiraTaskId);
 };
 
@@ -592,7 +595,7 @@ export function formatItemsAsCSV(
 export function editIssue(
   issueId: string,
   fields: Record<string, any>
-): Promise<JiraApi.JsonResponse> {
+): Promise<JsonResponse> {
   return jira.updateIssue(issueId, {
     fields,
   });
