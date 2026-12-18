@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { DataSource } from "typeorm";
 import { User } from "./entity/User";
 import { TokenHistory } from "./entity/TokenHistory";
-import { MysqlConnectionOptions } from "typeorm/driver/mysql/MysqlConnectionOptions";
+import { MysqlDataSourceOptions } from "typeorm/driver/mysql/MysqlDataSourceOptions";
 
 if (
   !process.env.DB_TYPE ||
@@ -16,7 +16,7 @@ if (
     "Please provide all the necessary environment variables for the database connection"
   );
 }
-const typeDb = process.env.DB_TYPE as MysqlConnectionOptions["type"];
+const typeDb = process.env.DB_TYPE as MysqlDataSourceOptions["type"];
 export const AppDataSource = new DataSource({
   type: typeDb,
   host: process.env.DB_HOST,
